@@ -1,169 +1,249 @@
-"""Tests for HTTP endpoint helpers."""
+"""Unit tests for AdminSignalEndpoint and Windows fallback documentation helpers."""
 
-import json
+from __future__ import annotations
+
+import logging as stdlib_logging
+from unittest.mock import MagicMock
 
 import pytest
 
-from pyfulmen.signals._http import (
-    SignalEndpointHelper,
-    build_signal_request,
+from pyfulmen.logging import Logger, LoggingProfile
+from pyfulmen.signals import (
+    MAX_CORRELATION_ID_LENGTH,
+    MAX_REASON_LENGTH,
+    AdminSignalEndpoint,
+    AuthResult,
+    RateLimitResult,
+    SignalDispatchMetadata,
+    SignalErrorResponse,
+    SignalRequest,
+    SignalResponse,
     build_windows_fallback_docs,
-    get_http_helper,
+    create_bearer_token_auth,
+    create_signal_endpoint,
+    get_windows_fallback_signals,
 )
 
 
-class TestSignalEndpointHelper:
-    """Test signal endpoint helper functionality."""
+class TestBearerTokenAuth:
+    def test_valid_bearer_token(self) -> None:
+        auth = create_bearer_token_auth("secret-token-123", identity="ops-bot")
+        res = auth({"Authorization": "Bearer secret-token-123"})
+        assert res.authenticated is True
+        assert res.identity == "ops-bot"
 
-    def test_initialization(self):
-        """Test helper initialization."""
-        helper = SignalEndpointHelper("http://example.com:9000")
+    def test_case_insensitive_header_name_and_scheme(self) -> None:
+        auth = create_bearer_token_auth("secret-token-123")
+        assert auth({"authorization": "Bearer secret-token-123"}).authenticated is True
+        assert auth({"Authorization": "bearer secret-token-123"}).authenticated is True
+        assert auth({"Authorization": "BEARER secret-token-123"}).authenticated is True
 
-        assert helper.base_url == "http://example.com:9000"
+    def test_invalid_or_missing_token_rejected(self) -> None:
+        auth = create_bearer_token_auth("secret-token-123")
+        assert auth({"Authorization": "Bearer wrong"}).authenticated is False
+        assert auth({"Authorization": "Bearer "}).authenticated is False
+        assert auth({}).authenticated is False
+        assert auth(None).authenticated is False
 
-        # Test URL trimming
-        helper2 = SignalEndpointHelper("http://example.com:9000/")
-        assert helper2.base_url == "http://example.com:9000"
-
-    def test_build_signal_request_valid(self):
-        """Test building valid signal request."""
-        helper = SignalEndpointHelper()
-
-        request = helper.build_signal_request("SIGHUP")
-
-        assert request["method"] == "POST"
-        assert request["url"] == "http://localhost:8080/admin/signal"
-        assert request["expected_status"] == 200
-        assert request["timeout"] == 30
-
-        # Check headers
-        headers = request["headers"]
-        assert headers["Content-Type"] == "application/json"
-        assert headers["User-Agent"] == "PyFulmen-Signals/1.0.0"
-        assert headers["Accept"] == "application/json"
-
-        # Check body
-        body = json.loads(request["body"])
-        assert body["signal"] == "SIGHUP"
-        assert body["source"] == "pyfulmen.signals.http_helper"
-
-        # Check timestamp is dynamic and in ISO format
-        assert "timestamp" in body
-        timestamp = body["timestamp"]
-        assert timestamp != "2025-11-05T19:00:00Z"  # Not the old placeholder
-        assert "T" in timestamp and timestamp.endswith("Z")  # ISO format with Z suffix
-
-    def test_build_signal_request_with_options(self):
-        """Test building signal request with custom options."""
-        helper = SignalEndpointHelper("https://api.example.com")
-
-        custom_headers = {"Authorization": "Bearer token123"}
-        request = helper.build_signal_request("SIGTERM", headers=custom_headers, timeout=60)
-
-        assert request["url"] == "https://api.example.com/admin/signal"
-        assert request["timeout"] == 60
-        assert request["headers"]["Authorization"] == "Bearer token123"
-
-    def test_build_signal_request_invalid_signal(self):
-        """Test building request for invalid signal."""
-        helper = SignalEndpointHelper()
-
-        with pytest.raises(ValueError, match="Unsupported signal"):
-            helper.build_signal_request("INVALID_SIGNAL")
-
-    def test_build_sighup_request(self):
-        """Test building SIGHUP-specific request."""
-        helper = SignalEndpointHelper()
-
-        request = helper.build_sighup_request(config_path="/etc/app/config.yaml")
-
-        body = json.loads(request["body"])
-        assert body["signal"] == "SIGHUP"
-        assert body["config_path"] == "/etc/app/config.yaml"
-        assert request["description"] == "Trigger config reload via HTTP endpoint"
-
-    def test_build_sigterm_request(self):
-        """Test building SIGTERM-specific request."""
-        helper = SignalEndpointHelper()
-
-        request = helper.build_sigterm_request(timeout_seconds=45)
-
-        body = json.loads(request["body"])
-        assert body["signal"] == "SIGTERM"
-        assert body["timeout_seconds"] == 45
-        assert request["description"] == "Trigger graceful shutdown via HTTP endpoint"
-
-    def test_build_sigint_request(self):
-        """Test building SIGINT-specific request."""
-        helper = SignalEndpointHelper()
-
-        request = helper.build_sigint_request(force=True)
-
-        body = json.loads(request["body"])
-        assert body["signal"] == "SIGINT"
-        assert body["force"] is True
-        assert request["description"] == "Trigger interrupt via HTTP endpoint"
-
-    def test_get_windows_fallback_signals(self):
-        """Test getting Windows fallback signals."""
-        helper = SignalEndpointHelper()
-
-        fallback_signals = helper.get_windows_fallback_signals()
-
-        # Should include common Windows fallback signals
-        assert "SIGHUP" in fallback_signals
-        assert "SIGPIPE" in fallback_signals
-        assert "SIGALRM" in fallback_signals
-        assert "SIGUSR1" in fallback_signals
-        assert "SIGUSR2" in fallback_signals
-
-        # Should not include signals without fallback
-        assert "SIGTERM" not in fallback_signals
-        assert "SIGINT" not in fallback_signals
-
-    def test_format_curl_command(self):
-        """Test formatting curl command."""
-        helper = SignalEndpointHelper()
-
-        request = helper.build_signal_request("SIGHUP")
-        curl_cmd = helper.format_curl_command(request)
-
-        assert "curl -X POST" in curl_cmd
-        assert '-H "Content-Type: application/json"' in curl_cmd
-        assert '-H "User-Agent: PyFulmen-Signals/1.0.0"' in curl_cmd
-        assert "http://localhost:8080/admin/signal" in curl_cmd
-        assert "--connect-timeout 30" in curl_cmd
+    def test_empty_or_whitespace_expected_token_raises(self) -> None:
+        with pytest.raises(ValueError, match="non-empty"):
+            create_bearer_token_auth("")
+        with pytest.raises(ValueError, match="non-empty"):
+            create_bearer_token_auth("   \t ")
 
 
-class TestGlobalFunctions:
-    """Test global convenience functions."""
+class TestAdminSignalEndpoint:
+    def test_dispatches_validated_signal_with_metadata(self) -> None:
+        dispatched: list[tuple[str, SignalDispatchMetadata]] = []
+        endpoint = create_signal_endpoint(
+            dispatch=lambda sig_id, meta: dispatched.append((sig_id, meta)),
+            auth=create_bearer_token_auth("tok"),
+        )
 
-    def test_get_http_helper(self):
-        """Test getting HTTP helper instance."""
-        helper1 = get_http_helper("http://custom:8080")
-        helper2 = get_http_helper("http://custom:8080")
+        resp = endpoint.handle(
+            SignalRequest(signal="SIGHUP", reason="config reload", correlation_id="corr-42"),
+            req={"Authorization": "Bearer tok"},
+        )
 
-        # Should return different instances
-        assert helper1 is not helper2
-        assert helper1.base_url == "http://custom:8080"
-        assert helper2.base_url == "http://custom:8080"
+        assert isinstance(resp, SignalResponse)
+        assert resp.status == "accepted"
+        assert resp.status_code == 202
+        assert resp.signal == "SIGHUP"
+        assert resp.signal_id == "hup"
+        assert resp.correlation_id == "corr-42"
+        assert len(dispatched) == 1
+        sig_id, meta = dispatched[0]
+        assert sig_id == "hup"
+        assert meta.signal_name == "SIGHUP"
+        assert meta.reason == "config reload"
+        assert meta.correlation_id == "corr-42"
 
-    def test_build_signal_request_default(self):
-        """Test global build_signal_request function."""
-        request = build_signal_request("SIGTERM")
+    def test_unauthorized_and_truthy_non_bool_auth_fail_closed(self) -> None:
+        dispatched: list[str] = []
+        endpoint = AdminSignalEndpoint(
+            dispatch=lambda sig_id, _meta: dispatched.append(sig_id),
+            auth=lambda _req: AuthResult(authenticated=False, reason="bad token"),
+        )
+        resp = endpoint.handle({"signal": "SIGTERM"})
+        assert isinstance(resp, SignalErrorResponse)
+        assert resp.status_code == 401
+        assert resp.error == "unauthorized"
 
-        assert request["method"] == "POST"
-        assert request["url"] == "http://localhost:8080/admin/signal"
+        # Truthy non-boolean must NOT pass authentication
+        truthy_endpoint = AdminSignalEndpoint(
+            dispatch=lambda sig_id, _meta: dispatched.append(sig_id),
+            auth=lambda _req: AuthResult(authenticated="false"),  # type: ignore[arg-type]
+        )
+        truthy_resp = truthy_endpoint.handle({"signal": "SIGTERM"})
+        assert isinstance(truthy_resp, SignalErrorResponse)
+        assert truthy_resp.status_code == 401
+        assert dispatched == []
 
-        body = json.loads(request["body"])
-        assert body["signal"] == "SIGTERM"
+    def test_unknown_and_disallowed_signals_rejected(self) -> None:
+        dispatched: list[str] = []
+        endpoint = AdminSignalEndpoint(
+            dispatch=lambda sig_id, _meta: dispatched.append(sig_id),
+            auth=lambda _req: AuthResult(authenticated=True, identity="tester"),
+            allowed_signals=["hup", "term"],
+        )
 
-    def test_build_windows_fallback_docs(self):
-        """Test building Windows fallback documentation."""
-        docs = build_windows_fallback_docs()
+        unknown = endpoint.handle({"signal": "SIGBOGUS"})
+        assert isinstance(unknown, SignalErrorResponse)
+        assert unknown.status_code == 400
+        assert unknown.error == "invalid_signal"
 
-        assert "# Windows Fallback HTTP Endpoints" in docs
+        disallowed = endpoint.handle({"signal": "SIGUSR1"})
+        assert isinstance(disallowed, SignalErrorResponse)
+        assert disallowed.status_code == 403
+        assert disallowed.error == "signal_not_allowed"
+        assert dispatched == []
+
+    def test_rate_limit_blocks_dispatch_including_truthy_non_bool(self) -> None:
+        dispatched: list[str] = []
+        endpoint = AdminSignalEndpoint(
+            dispatch=lambda sig_id, _meta: dispatched.append(sig_id),
+            auth=lambda _req: AuthResult(authenticated=True, identity="tester"),
+            rate_limit=lambda _ident, _sig: RateLimitResult(allowed=False, remaining=0),
+        )
+        resp = endpoint.handle({"signal": "SIGTERM"})
+        assert isinstance(resp, SignalErrorResponse)
+        assert resp.status_code == 429
+        assert resp.error == "rate_limited"
+
+        truthy_rl = AdminSignalEndpoint(
+            dispatch=lambda sig_id, _meta: dispatched.append(sig_id),
+            auth=lambda _req: AuthResult(authenticated=True, identity="tester"),
+            rate_limit=lambda _ident, _sig: RateLimitResult(allowed="no"),  # type: ignore[arg-type]
+        )
+        rl_resp = truthy_rl.handle({"signal": "SIGTERM"})
+        assert isinstance(rl_resp, SignalErrorResponse)
+        assert rl_resp.status_code == 429
+        assert dispatched == []
+
+    def test_control_chars_including_unicode_c1_and_line_separators_rejected(self) -> None:
+        endpoint = AdminSignalEndpoint(
+            dispatch=lambda _sig_id, _meta: None,
+            auth=lambda _req: AuthResult(authenticated=True, identity="tester"),
+        )
+
+        for bad in ("abc\ndef", "abc\u0085def", "abc\u009bdef", "abc\u2028def", "abc\u2029def"):
+            bad_corr = endpoint.handle({"signal": "SIGTERM", "correlation_id": bad})
+            assert isinstance(bad_corr, SignalErrorResponse)
+            assert bad_corr.status_code == 400
+            assert bad_corr.error == "invalid_correlation_id"
+
+            bad_reason = endpoint.handle({"signal": "SIGTERM", "reason": bad})
+            assert isinstance(bad_reason, SignalErrorResponse)
+            assert bad_reason.status_code == 400
+            assert bad_reason.error == "invalid_reason"
+
+        long_corr = endpoint.handle({"signal": "SIGTERM", "correlation_id": "x" * (MAX_CORRELATION_ID_LENGTH + 1)})
+        assert isinstance(long_corr, SignalErrorResponse)
+        assert long_corr.error == "invalid_correlation_id"
+
+        long_reason = endpoint.handle({"signal": "SIGTERM", "reason": "r" * (MAX_REASON_LENGTH + 1)})
+        assert isinstance(long_reason, SignalErrorResponse)
+        assert long_reason.error == "invalid_reason"
+
+    def test_dispatch_failure_returns_500_without_leaking_exception_and_audits_error(self) -> None:
+        mock_logger = MagicMock()
+        mock_logger.warn = MagicMock()
+        mock_logger.info = MagicMock()
+        mock_logger.error = MagicMock()
+
+        def _failing_dispatch(_sig_id: str, _meta: SignalDispatchMetadata) -> None:
+            raise RuntimeError("internal-secret-db-password")
+
+        endpoint = AdminSignalEndpoint(
+            dispatch=_failing_dispatch,
+            auth=lambda _req: AuthResult(authenticated=True, identity="ops"),
+            logger=mock_logger,
+        )
+
+        resp = endpoint.handle(SignalRequest(signal="SIGTERM", correlation_id="corr-500"))
+        assert isinstance(resp, SignalErrorResponse)
+        assert resp.status_code == 500
+        assert resp.error == "dispatch_failed"
+        assert "internal-secret-db-password" not in resp.message
+        mock_logger.info.assert_not_called()
+        mock_logger.error.assert_called_once()
+        err_ctx = mock_logger.error.call_args.kwargs["context"]
+        assert err_ctx["correlation_id"] == "corr-500"
+        assert err_ctx["error"] == "dispatch_failed"
+
+    def test_audit_works_with_pyfulmen_logger_and_stdlib_logger(self, caplog: pytest.LogCaptureFixture) -> None:
+        # 1) pyfulmen.logging.Logger (uses .warn, .info, .error with context=...)
+        pyfulmen_logger = Logger(service="signals-test", profile=LoggingProfile.STRUCTURED)
+        pyfulmen_logger.warn = MagicMock()  # type: ignore[method-assign]
+        pyfulmen_logger.info = MagicMock()  # type: ignore[method-assign]
+
+        ep_pf = AdminSignalEndpoint(
+            dispatch=lambda _sig_id, _meta: None,
+            auth=lambda req: AuthResult(authenticated=bool(req), identity="alice"),
+            allowed_signals=["hup"],
+            logger=pyfulmen_logger,
+        )
+        assert ep_pf.handle({"signal": "SIGHUP"}, req=None).status_code == 401
+        assert ep_pf.handle({"signal": "SIGKILL"}, req=True).status_code == 403
+        assert ep_pf.handle({"signal": "SIGHUP", "correlation_id": "c-1"}, req=True).status_code == 202
+        assert pyfulmen_logger.warn.call_count == 2
+        assert pyfulmen_logger.info.call_count == 1
+
+        # 2) stdlib logging.Logger (uses .warning, .info, .error with formatted fields + extra)
+        std_logger = stdlib_logging.getLogger("test.admin.signal")
+        ep_std = AdminSignalEndpoint(
+            dispatch=lambda _sig_id, _meta: None,
+            auth=lambda req: AuthResult(authenticated=bool(req), identity="bob\u0085line"),
+            allowed_signals=["hup"],
+            logger=std_logger,
+        )
+        with caplog.at_level(stdlib_logging.INFO, logger="test.admin.signal"):
+            ep_std.handle({"signal": "SIGHUP"}, req=None)
+            ep_std.handle({"signal": "SIGBOGUS", "correlation_id": "c-bad"}, req=True)
+            ep_std.handle({"signal": "SIGHUP", "correlation_id": "c-ok"}, req=True)
+
+        messages = [rec.getMessage() for rec in caplog.records]
+        assert any("unauthorized" in m for m in messages)
+        assert any("c-bad" in m and "bob line" in m for m in messages)
+        assert any("c-ok" in m and "SIGHUP" in m and "bob line" in m for m in messages)
+        # Ensure C1 U+0085 was sanitized out of logged identity
+        assert all("\u0085" not in m for m in messages)
+
+
+class TestWindowsFallbackHelpers:
+    def test_get_windows_fallback_signals_only_http_fallbacks(self) -> None:
+        fallbacks = get_windows_fallback_signals()
+        assert set(fallbacks) == {"SIGHUP", "SIGUSR1", "SIGUSR2"}
+        assert "SIGPIPE" not in fallbacks
+        assert "SIGALRM" not in fallbacks
+        assert "SIGTERM" not in fallbacks
+        assert "SIGINT" not in fallbacks
+        assert "SIGKILL" not in fallbacks
+
+    def test_build_windows_fallback_docs(self) -> None:
+        docs = build_windows_fallback_docs("http://127.0.0.1:9000")
         assert "## SIGHUP" in docs
-        assert "## SIGPIPE" in docs
-        assert "curl -X POST" in docs
-        assert "Endpoint:* `http://localhost:8080/admin/signal`" in docs
+        assert "## SIGPIPE" not in docs
+        assert "## SIGALRM" not in docs
+        assert "http://127.0.0.1:9000/admin/signal" in docs
+        assert "Authorization: Bearer" in docs

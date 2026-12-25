@@ -1,214 +1,218 @@
-"""Asyncio integration for signal handling.
+"""Asyncio adapter for ``sysprims.SignalManager``.
 
-Provides automatic event loop detection and registration of signal handlers
-with asyncio event loops when available, with thread-safe fallbacks.
+``sysprims.SignalManager`` owns ``signal.signal`` registration on the main
+thread and runs user callbacks on its dedicated callback thread (never inside
+the raw OS signal handler). This module provides a thin bridge that hands
+manager callbacks to an ``asyncio`` event loop without registering competing
+``loop.add_signal_handler`` handlers.
+
+Startup ordering with ``asyncio.run()``:
+    ``asyncio.run()`` installs its own ``SIGINT`` handler before entering the
+    coroutine, so calling ``manager.start()`` inside ``asyncio.run()`` raises
+    ``SignalManagerError("foreign_handler", ...)``. Always call
+    ``manager.start()`` on the main thread *before* ``asyncio.run(main())``,
+    then construct ``AsyncioSignalBridge(manager)`` inside ``main()``.
 """
 
 from __future__ import annotations
 
 import asyncio
-import signal as stdlib_signal
-import threading
-from collections.abc import Callable
+import concurrent.futures
+import inspect
+from collections.abc import Awaitable, Callable
 from typing import Any
 
+from pyfulmen.signals._sysprims_loader import require_sysprims
 
-class AsyncioIntegration:
-    """Manages asyncio integration for signal handlers."""
+_sysprims = require_sysprims()
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._loop_checked = False
+from sysprims import SignalManager  # noqa: E402
 
-    def get_running_loop(self) -> asyncio.AbstractEventLoop | None:
-        """Get the current running event loop.
-
-        Returns:
-            The running event loop or None if no loop is running.
-        """
-        with self._lock:
-            if not self._loop_checked:
-                try:
-                    self._loop = asyncio.get_running_loop()
-                except RuntimeError:
-                    # No running loop
-                    self._loop = None
-                self._loop_checked = True
-
-            return self._loop
-
-    def register_async_handler(
-        self,
-        sig: stdlib_signal.Signals,
-        handler: Callable[[], Any],
-    ) -> bool:
-        """Register a handler with the running event loop.
-
-        Args:
-            sig: Signal to register for.
-            handler: Handler function (can be sync or async).
-
-        Returns:
-            True if registered with event loop, False if no loop available.
-        """
-        loop = self.get_running_loop()
-        if loop is None:
-            return False
-
-        # Wrap handler to handle both sync and async functions
-        async def async_wrapper() -> None:
-            try:
-                if asyncio.iscoroutinefunction(handler):
-                    await handler()
-                else:
-                    handler()
-            except Exception as e:
-                print(f"Error in async signal handler for {sig.name}: {e}")
-
-        # Register with event loop
-        try:
-            loop.add_signal_handler(sig, lambda: asyncio.create_task(async_wrapper()))
-            return True
-        except (NotImplementedError, RuntimeError):
-            # Event loop doesn't support signal handling
-            return False
-
-    def is_async_available(self) -> bool:
-        """Check if asyncio signal handling is available.
-
-        Returns:
-            True if running loop supports signal handling.
-        """
-        loop = self.get_running_loop()
-        return loop is not None
-
-    def reset(self) -> None:
-        """Reset loop detection (for testing)."""
-        with self._lock:
-            self._loop = None
-            self._loop_checked = False
+AsyncOrSyncSignalCallback = Callable[[str], Any]
+AsyncOrSyncReloadCallback = Callable[[], Any]
 
 
-# Global asyncio integration instance
-_asyncio_integration = AsyncioIntegration()
+def _schedule_on_loop(
+    loop: asyncio.AbstractEventLoop,
+    pending_tasks: set[asyncio.Task[Any]],
+    fn: Callable[..., Any],
+    *args: Any,
+) -> None:
+    """Schedule a fire-and-forget sync or async callback onto ``loop`` from any thread."""
+    if loop.is_closed():
+        return
 
-
-def register_with_asyncio_if_available(
-    sig: stdlib_signal.Signals,
-    handler: Callable[[], Any],
-) -> bool:
-    """Register a handler with asyncio if available, otherwise return False.
-
-    Args:
-        sig: Signal to register for.
-        handler: Handler function to register.
-
-    Returns:
-        True if registered with asyncio, False if fallback needed.
-    """
-    return _asyncio_integration.register_async_handler(sig, handler)
-
-
-def is_asyncio_available() -> bool:
-    """Check if asyncio signal handling is available.
-
-    Returns:
-        True if running event loop supports signal handling.
-    """
-    return _asyncio_integration.is_async_available()
-
-
-def get_running_loop() -> asyncio.AbstractEventLoop | None:
-    """Get the current running event loop.
-
-    Returns:
-        The running event loop or None if no loop is running.
-    """
-    return _asyncio_integration.get_running_loop()
-
-
-def reset_asyncio_detection() -> None:
-    """Reset asyncio loop detection (for testing).
-
-    This allows testing of asyncio detection in different contexts.
-    """
-    _asyncio_integration.reset()
-
-
-class AsyncSignalHandler:
-    """Base class for async signal handlers.
-
-    Provides a convenient way to create async signal handlers
-    that work both with and without asyncio.
-    """
-
-    def __init__(self, handler: Callable[[], Any]) -> None:
-        self._handler = handler
-        self._is_async = asyncio.iscoroutinefunction(handler)
-
-    def __call__(self) -> Any:
-        """Call handler appropriately based on context."""
-        if self._is_async:
-            loop = get_running_loop()
-            if loop is not None:
-                # Run async handler in event loop
-                task = asyncio.create_task(self._handler())
-                return task
-            else:
-                # No event loop - run sync version
-                return asyncio.run(self._handler())
+    def _invoke() -> None:
+        if loop.is_closed():
+            return
+        if inspect.iscoroutinefunction(fn):
+            task = loop.create_task(fn(*args))
+            pending_tasks.add(task)
+            task.add_done_callback(pending_tasks.discard)
         else:
-            # Sync handler - call directly
-            return self._handler()
+            result = fn(*args)
+            if inspect.isawaitable(result):
 
-    def is_async(self) -> bool:
-        """Check if this is an async handler."""
-        return self._is_async
+                async def _await_result(awaitable: Awaitable[Any]) -> Any:
+                    return await awaitable
+
+                task = loop.create_task(_await_result(result))
+                pending_tasks.add(task)
+                task.add_done_callback(pending_tasks.discard)
+
+    try:
+        loop.call_soon_threadsafe(_invoke)
+    except RuntimeError:
+        # Loop closed concurrently between check and schedule.
+        return
 
 
-def wrap_async_handler(handler: Callable[[], Any]) -> AsyncSignalHandler:
-    """Wrap a handler for async/sync compatibility.
+def _run_blocking_on_loop(
+    loop: asyncio.AbstractEventLoop,
+    fn: Callable[..., Any],
+    *args: Any,
+) -> None:
+    """Run a sync or async shutdown hook on ``loop`` and block until completion.
 
-    Args:
-        handler: Handler function to wrap.
-
-    Returns:
-        Wrapped handler that works in both async and sync contexts.
+    Blocking sysprims' callback thread preserves ``SignalManager`` shutdown
+    grace deadlines and double-tap force-exit semantics: ``shutdown_complete``
+    is not emitted until the hook finishes (or raises, in which case the
+    exception propagates to sysprims so ``shutdown_hook_failed`` is emitted).
     """
-    return AsyncSignalHandler(handler)
+    if loop.is_closed() or not loop.is_running():
+        return
 
+    async def _execute() -> None:
+        if inspect.iscoroutinefunction(fn):
+            await fn(*args)
+        else:
+            result = fn(*args)
+            if inspect.isawaitable(result):
+                await result
 
-def create_async_safe_handler(
-    handler: Callable[[], Any],
-    fallback: Callable[[], Any] | None = None,
-) -> Callable[[], Any]:
-    """Create a handler that works safely in both async and sync contexts.
+    try:
+        future = asyncio.run_coroutine_threadsafe(_execute(), loop)
+    except RuntimeError:
+        # Loop is not running or closed concurrently.
+        return
 
-    Args:
-        handler: Primary handler (can be sync or async).
-        fallback: Optional fallback handler for sync contexts.
-
-    Returns:
-        Handler that adapts to current context.
-    """
-
-    def safe_handler() -> Any:
+    while True:
         try:
-            if is_asyncio_available():
-                # Try asyncio registration first
-                return handler()
-            else:
-                # No asyncio - use fallback or direct call
-                if fallback:
-                    return fallback()
-                elif asyncio.iscoroutinefunction(handler):
-                    # Async handler without loop - run in new event loop
-                    return asyncio.run(handler())
-                else:
-                    # Sync handler - call directly
-                    return handler()
-        except Exception as e:
-            print(f"Error in async-safe signal handler: {e}")
+            future.result(timeout=0.05)
+            return
+        except concurrent.futures.TimeoutError:
+            if future.done():
+                future.result()
+                return
+            if loop.is_closed() or not loop.is_running():
+                future.cancel()
+                return
+        except (concurrent.futures.CancelledError, RuntimeError):
+            # Event loop shut down / cancelled tasks while waiting.
+            if loop.is_closed() or not loop.is_running():
+                return
+            raise
 
-    return safe_handler
+
+class AsyncioSignalBridge:
+    """Thin bridge from ``SignalManager`` to an ``asyncio`` event loop.
+
+    Never calls ``signal.signal`` or ``loop.add_signal_handler``; ``SignalManager``
+    remains the sole owner of OS signal dispositions.
+
+    - ``on()`` and ``on_reload()`` schedule callbacks onto the loop via
+      ``call_soon_threadsafe``.
+    - ``on_shutdown()`` blocks sysprims' callback thread until the shutdown hook
+      finishes on the event loop so grace deadlines and double-tap force-exit
+      remain active while async cleanup runs.
+
+    Note:
+        ``asyncio.run()`` installs a ``SIGINT`` handler before entering the
+        coroutine. Call ``manager.start()`` on the main thread *before*
+        ``asyncio.run(main())``, and construct ``AsyncioSignalBridge(manager)``
+        inside ``main()``.
+    """
+
+    def __init__(
+        self,
+        manager: SignalManager,
+        loop: asyncio.AbstractEventLoop | None = None,
+    ) -> None:
+        self._manager = manager
+        self._loop = loop if loop is not None else asyncio.get_running_loop()
+        self._pending_tasks: set[asyncio.Task[Any]] = set()
+
+    @property
+    def manager(self) -> SignalManager:
+        """Underlying ``SignalManager``."""
+        return self._manager
+
+    @property
+    def loop(self) -> asyncio.AbstractEventLoop:
+        """Target ``asyncio`` event loop."""
+        return self._loop
+
+    def on(self, signal_id: str, callback: AsyncOrSyncSignalCallback) -> None:
+        """Register a signal callback dispatched onto the event loop."""
+
+        def _bridge(sig_id: str) -> None:
+            _schedule_on_loop(self._loop, self._pending_tasks, callback, sig_id)
+
+        self._manager.on(signal_id, _bridge)
+
+    def on_shutdown(self, callback: AsyncOrSyncSignalCallback) -> None:
+        """Register a shutdown hook executed on the event loop until completion.
+
+        Blocks sysprims' callback thread until ``callback`` completes so
+        grace-period timers and SIGINT double-tap force-exit remain enforced.
+        """
+
+        def _bridge(sig_id: str) -> None:
+            _run_blocking_on_loop(self._loop, callback, sig_id)
+
+        self._manager.on_shutdown(_bridge)
+
+    def on_reload(self, callback: AsyncOrSyncReloadCallback) -> None:
+        """Register a reload hook dispatched onto the event loop."""
+
+        def _bridge() -> None:
+            _schedule_on_loop(self._loop, self._pending_tasks, callback)
+
+        self._manager.on_reload(_bridge)
+
+
+def bind_asyncio_signal(
+    manager: SignalManager,
+    signal_id: str,
+    callback: AsyncOrSyncSignalCallback,
+    *,
+    loop: asyncio.AbstractEventLoop | None = None,
+) -> AsyncioSignalBridge:
+    """Bind a single signal callback to an ``asyncio`` event loop."""
+    bridge = AsyncioSignalBridge(manager, loop=loop)
+    bridge.on(signal_id, callback)
+    return bridge
+
+
+def bind_asyncio_shutdown(
+    manager: SignalManager,
+    callback: AsyncOrSyncSignalCallback,
+    *,
+    loop: asyncio.AbstractEventLoop | None = None,
+) -> AsyncioSignalBridge:
+    """Bind a shutdown hook to an ``asyncio`` event loop."""
+    bridge = AsyncioSignalBridge(manager, loop=loop)
+    bridge.on_shutdown(callback)
+    return bridge
+
+
+def bind_asyncio_reload(
+    manager: SignalManager,
+    callback: AsyncOrSyncReloadCallback,
+    *,
+    loop: asyncio.AbstractEventLoop | None = None,
+) -> AsyncioSignalBridge:
+    """Bind a reload hook to an ``asyncio`` event loop."""
+    bridge = AsyncioSignalBridge(manager, loop=loop)
+    bridge.on_reload(callback)
+    return bridge

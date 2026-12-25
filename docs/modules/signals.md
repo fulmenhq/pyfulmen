@@ -2,392 +2,120 @@
 
 ## Overview
 
-The PyFulmen signals module provides enterprise-grade signal handling with cross-platform support, progressive interfaces, and comprehensive Windows fallback mechanisms. It enables graceful shutdown, configuration reloading, and custom signal handling with structured logging and telemetry integration.
+`pyfulmen.signals` delegates signal catalogs, exit-code catalogs, the pure policy reducer, and the runtime `SignalManager` to **`sysprims`** behind the optional `pyfulmen[signals]` extra, and provides Fulmen default policy helpers plus asyncio and HTTP admin endpoint adapters on top.
 
-## Features
-
-### Core Signal Handling
-
-- **Cross-platform signal support** with Windows fallback mechanisms
-- **Progressive interfaces** - zero-complexity defaults with enterprise power-ups
-- **Asyncio integration** for async and sync signal handlers
-- **Double-tap detection** for SIGINT (Ctrl+C) handling
-- **Structured logging** with contextual information
-- **Telemetry emission** for observability
-
-### Enterprise Features
-
-- **Configuration reload workflow** with app identity validation
-- **HTTP endpoint helpers** for Windows fallback signal management
-- **Graceful shutdown callbacks** for cleanup operations
-- **Process restart capabilities** for configuration changes
-- **Comprehensive error handling** with fallback mechanisms
+- **Install:** `pip install 'pyfulmen[signals]'` (or `pip install 'pyfulmen[full]'`).
+- **Lazy loading:** `import pyfulmen` never imports `sysprims` or `pyfulmen.signals`. Importing `pyfulmen.signals` without the extra raises `ImportError` naming `pyfulmen[signals]`.
+- **Single handler owner:** `sysprims.SignalManager` owns `signal.signal` on Python's main thread (one active manager per process). `pyfulmen` never calls `signal.signal` or `loop.add_signal_handler`.
 
 ## Quick Start
 
-### Basic Usage
+### Sync Usage (`fulmen_default_manager`)
 
 ```python
-from pyfulmen.signals import on_shutdown, on_reload
+from pyfulmen.signals import fulmen_default_manager
 
-# Register shutdown handler
-@on_shutdown
-def cleanup():
-    print("Cleaning up resources...")
-    # Cleanup logic here
+manager = fulmen_default_manager()
+manager.on_shutdown(lambda sig_id: print(f"Shutting down on {sig_id}..."))
+manager.on_reload(lambda: print("Reloading configuration..."))
 
-# Register config reload handler
-@on_reload
-def reload_config():
-    print("Reloading configuration...")
-    # Reload logic here
+# Handlers attach only when start() / __enter__() runs on the main thread
+with manager:
+    manager.wait()
 ```
 
-### Advanced Usage with Asyncio
+`fulmen_default_policy()` configures:
+
+- Subscriptions: `("int", "term", "hup")` on Unix, `("int", "term")` on Windows
+- Double-tap: `DoubleTap.from_catalog()` (2000ms window, exit code `130`)
+- Grace deadlines: `FULMEN_DEFAULT_INT_GRACE_MS = 5_000` (5s), `FULMEN_DEFAULT_TERM_GRACE_MS = 30_000` (30s)
+
+`fulmen_default_manager()` pairs that policy with an `os._exit` process exit adapter (required because `sysprims` invokes the exit adapter from its dispatch thread). Note that `os._exit` skips `atexit` handlers, `finally` blocks, and buffered output, and `HUP` is a no-op unless a reload hook is registered.
+
+Bare `SignalManager()` uses `sysprims` opt-in defaults: no grace deadlines, no double-tap, and no exit adapter.
+
+### Asyncio Usage (`AsyncioSignalBridge`)
+
+`asyncio.run()` installs its own `SIGINT` handler before entering the coroutine, so calling `manager.start()` inside `asyncio.run()` raises `SignalManagerError("foreign_handler", ...)`. Always start the manager **before** `asyncio.run()`, then construct `AsyncioSignalBridge(manager)` inside `main()`:
 
 ```python
 import asyncio
-from pyfulmen.signals import on_shutdown, register_with_asyncio_if_available
+from pyfulmen.signals import AsyncioSignalBridge, fulmen_default_manager
 
-# Async shutdown handler
-@on_shutdown
-async def async_cleanup():
-    await asyncio.sleep(0.1)  # Simulate async cleanup
-    print("Async cleanup complete")
 
-# Register with asyncio event loop
-register_with_asyncio_if_available()
+async def main(manager) -> None:
+    stop_event = asyncio.Event()
+    bridge = AsyncioSignalBridge(manager)
+
+    async def cleanup(sig_id: str) -> None:
+        try:
+            await asyncio.sleep(0.1)
+        finally:
+            stop_event.set()
+
+    bridge.on_shutdown(cleanup)
+    bridge.on_reload(lambda: print("Reload requested"))
+    await stop_event.wait()
+
+
+manager = fulmen_default_manager()
+with manager:
+    asyncio.run(main(manager))
 ```
 
-### Configuration Reload Workflow
+`bridge.on_shutdown()` blocks `sysprims`' callback thread until the async hook finishes so grace deadlines and double-tap force-exit remain enforced while cleanup runs. The shutdown hook must cause `main()` to return (for example by setting `stop_event`) so `with manager:` exits and restores OS signal handlers; once shutdown completes, the manager stops and ignores further signals until `close()`. `bridge.on()` and `bridge.on_reload()` dispatch via `call_soon_threadsafe`.
+
+### Admin Signal Endpoint (`POST /admin/signal`)
 
 ```python
-from pyfulmen.signals import reload_config, register_shutdown_callback
-
-# Register shutdown callback for graceful cleanup
-register_shutdown_callback(lambda: print("Shutting down database connections"))
-
-# Trigger configuration reload (validates and restarts process if needed)
-try:
-    reload_config()
-    print("Configuration reloaded successfully")
-except RuntimeError as e:
-    print(f"Config reload failed: {e}")
-```
-
-### Windows Fallback HTTP Endpoints
-
-```python
-from pyfulmen.signals import get_http_helper, build_windows_fallback_docs
-
-# Get HTTP helper for Windows fallback
-helper = get_http_helper()
-
-# Build HTTP request for SIGHUP (config reload)
-request = helper.build_sighup_request(config_path="/path/to/config.yaml")
-
-# Generate curl command for documentation
-curl_cmd = helper.format_curl_command(request)
-print(curl_cmd)
-# Output: curl -X POST http://localhost:8080/api/signals/sighup \
-#          -H "Content-Type: application/json" \
-#          -d '{"config_path": "/path/to/config.yaml"}'
-
-# Generate Windows fallback documentation
-docs = build_windows_fallback_docs()
-print(docs)
-```
-
-## API Reference
-
-### Signal Registration
-
-#### `on_shutdown(handler)`
-
-Register a handler for SIGTERM and SIGINT signals.
-
-```python
-@on_shutdown
-def handler(signum, frame):
-    print("Shutting down...")
-```
-
-#### `on_reload(handler)`
-
-Register a handler for SIGHUP signal (configuration reload).
-
-```python
-@on_reload
-def handler(signum, frame):
-    print("Reloading config...")
-```
-
-#### `on_force_quit(handler)`
-
-Register a handler for SIGQUIT signal (force quit).
-
-```python
-@on_force_quit
-def handler(signum, frame):
-    print("Force quitting...")
-```
-
-### Configuration Management
-
-#### `reload_config()`
-
-Trigger configuration reload with validation and process restart.
-
-```python
-from pyfulmen.signals import reload_config
-
-try:
-    reload_config()
-except RuntimeError as e:
-    print(f"Reload failed: {e}")
-```
-
-#### `register_shutdown_callback(callback)`
-
-Register callback for graceful shutdown during config reload.
-
-```python
-from pyfulmen.signals import register_shutdown_callback
-
-register_shutdown_callback(lambda: cleanup_database())
-register_shutdown_callback(lambda: close_connections())
-```
-
-### HTTP Endpoint Helpers
-
-#### `get_http_helper()`
-
-Get the global HTTP endpoint helper instance.
-
-```python
-from pyfulmen.signals import get_http_helper
-
-helper = get_http_helper()
-request = helper.build_signal_request("sighup")
-```
-
-#### `build_signal_request(signal_name, base_url, headers, timeout)`
-
-Build HTTP request for signal triggering.
-
-```python
-from pyfulmen.signals import build_signal_request
-
-request = build_signal_request(
-    signal_name="sigterm",
-    base_url="http://localhost:8080",
-    timeout=30
-)
-```
-
-### Platform Support
-
-#### `supports_signal(signal_name)`
-
-Check if a signal is supported on the current platform.
-
-```python
-from pyfulmen.signals import supports_signal
-
-if supports_signal("sighup"):
-    print("SIGHUP is supported")
-else:
-    print("Using Windows fallback for SIGHUP")
-```
-
-## Windows Fallback Behavior
-
-On Windows, the module provides HTTP endpoint fallbacks for signals not natively supported:
-
-| Signal  | Windows Fallback                    | HTTP Endpoint      |
-| ------- | ----------------------------------- | ------------------ |
-| SIGHUP  | HTTP POST to `/api/signals/sighup`  | Config reload      |
-| SIGTERM | HTTP POST to `/api/signals/sigterm` | Graceful shutdown  |
-| SIGINT  | HTTP POST to `/api/signals/sigint`  | Interrupt handling |
-
-### Windows HTTP API
-
-```python
-# SIGHUP - Configuration Reload
-POST /api/signals/sighup
-{
-    "config_path": "/path/to/config.yaml"  # Optional
-}
-
-# SIGTERM - Graceful Shutdown
-POST /api/signals/sigterm
-{
-    "timeout_seconds": 30  # Optional
-}
-
-# SIGINT - Interrupt
-POST /api/signals/sigint
-{
-    "force": false  # Optional, force immediate exit
-}
-```
-
-## Asyncio Integration
-
-The module provides seamless asyncio integration for async signal handlers:
-
-```python
-import asyncio
 from pyfulmen.signals import (
-    on_shutdown,
-    register_with_asyncio_if_available,
-    is_asyncio_available
+    AdminSignalEndpoint,
+    SignalRequest,
+    build_windows_fallback_docs,
+    create_bearer_token_auth,
 )
 
-# Check if asyncio is available
-if is_asyncio_available():
-    print("Asyncio integration available")
+endpoint = AdminSignalEndpoint(
+    dispatch=lambda sig_id, meta: print(f"Dispatched {sig_id} ({meta.correlation_id})"),
+    auth=create_bearer_token_auth("replace-with-strong-secret"),
+)
 
-    # Register with current event loop
-    register_with_asyncio_if_available()
+response = endpoint.handle(
+    SignalRequest(signal="SIGHUP", reason="operator reload"),
+    req={"Authorization": "Bearer replace-with-strong-secret"},
+)
 
-# Async signal handler
-@on_shutdown
-async def async_handler(signum, frame):
-    await cleanup_async_resources()
-    print("Async cleanup complete")
+# Generate Markdown curl examples for Windows HTTP fallback signals
+docs = build_windows_fallback_docs("http://127.0.0.1:8080")
 ```
 
-## Telemetry and Logging
+`AdminSignalEndpoint` enforces authentication before payload parsing, validates signals against `sysprims.resolve_signal()`, rejects Unicode control characters (`Cc`/`Zl`/`Zp`) and oversized `correlation_id` (>128) / `reason` (>512), applies optional rate limiting, logs audit events to either `pyfulmen.logging.Logger` or stdlib `logging.Logger`, and returns HTTP 500 (`dispatch_failed`) if `dispatch` raises.
 
-The module emits structured telemetry events and logs:
-
-### Telemetry Events
-
-- `fulmen.signal.registered` - Signal handler registered
-- `fulmen.signal.dispatched` - Signal dispatched to handlers
-- `fulmen.signal.unsupported` - Unsupported signal with fallback
-- `fulmen.signal.double_tap` - SIGINT double-tap detected
-
-### Structured Logging
-
-All operations include structured context:
-
-- `event_type` - Type of event occurring
-- `signal_name` - Name of the signal
-- `platform` - Current platform
-- `handler_count` - Number of registered handlers
-- `error` - Error details (when applicable)
-
-## Error Handling
-
-The module provides comprehensive error handling with fallback mechanisms:
+### Guarded Signal Glob Matching
 
 ```python
-from pyfulmen.signals import on_shutdown, get_signal_metadata
+from pyfulmen.signals import MAX_SIGNAL_GLOB_PATTERN, match_signal_names
 
-try:
-    # Register handler
-    @on_shutdown
-    def handler(signum, frame):
-        print("Shutting down...")
-
-    # Get signal metadata
-    metadata = get_signal_metadata("sigterm")
-    print(f"Signal: {metadata['name']}")
-
-except Exception as e:
-    print(f"Signal handling error: {e}")
-    # Fallback behavior automatically applied
+matches = match_signal_names("SIGUSR*")  # ["SIGUSR1", "SIGUSR2"]
 ```
 
-## Performance Considerations
+`match_signal_names()` enforces `MAX_SIGNAL_GLOB_PATTERN = 64` before delegating to `sysprims.match_signal_names()`.
 
-- **Lazy loading** - Components loaded on-demand
-- **Minimal overhead** - Signal registration is O(1)
-- **Efficient dispatch** - Handlers called in priority order
-- **Memory efficient** - Cleanup on handler removal
+## CLI Commands
 
-## Security Considerations
-
-- **Signal validation** - Only registered signals accepted
-- **Handler isolation** - Errors don't affect other handlers
-- **Safe defaults** - No signal handlers registered by default
-- **HTTP security** - Windows fallback endpoints should be protected
-
-## Migration Guide
-
-### From Standard Library `signal`
-
-```python
-# Old way
-import signal
-
-def handler(signum, frame):
-    print("Signal received")
-
-signal.signal(signal.SIGTERM, handler)
-
-# New way
-from pyfulmen.signals import on_shutdown
-
-@on_shutdown
-def handler(signum, frame):
-    print("Signal received")
-```
-
-### Benefits of Migration
-
-- Cross-platform compatibility
-- Asyncio support
-- Structured logging and telemetry
-- Windows fallback mechanisms
-- Progressive interface design
-
-## Examples
-
-See the `examples/` directory for complete working examples:
-
-- Basic signal handling
-- Asyncio integration
-- Configuration reload workflow
-- Windows fallback HTTP endpoints
-- Enterprise logging integration
-
-## Testing
-
-The module includes comprehensive test coverage:
+Requires `pyfulmen[signals]`:
 
 ```bash
-# Run all signal tests
-uv run pytest tests/unit/signals/
-
-# Run specific test categories
-uv run pytest tests/unit/signals/test_registry.py
-uv run pytest tests/unit/signals/test_asyncio.py
-uv run pytest tests/unit/signals/test_reload.py
-uv run pytest tests/unit/signals/test_http.py
+pyfulmen signals info --format json
+pyfulmen signals list --platform all --format json
+pyfulmen signals windows-fallback --format markdown
 ```
 
-## Version History
+## Test Suite
 
-- **v0.1.0** - Initial signal handling implementation
-- **v0.2.0** - Added asyncio integration
-- **v0.3.0** - Added Windows fallback mechanisms
-- **v0.4.0** - Added configuration reload workflow
-- **v0.5.0** - Added HTTP endpoint helpers
-
-## Contributing
-
-When contributing to the signals module:
-
-1. Follow the existing code style and patterns
-2. Add comprehensive tests for new features
-3. Update documentation for API changes
-4. Ensure cross-platform compatibility
-5. Include structured logging and telemetry
-6. Test Windows fallback behavior
-
-## License
-
-This module is part of the PyFulmen project and follows the same license terms.
+- `tests/unit/signals/test_reducer_conformance.py` — replays 36 shared `reducer.vectors.json` conformance vectors
+- `tests/unit/signals/test_catalog_parity.py` — verifies 9 signals and 58 exit codes against synced Crucible tables
+- `tests/unit/signals/test_init.py` — lazy import, missing-extra `ImportError`, `fulmen_default_policy`/`fulmen_default_manager`, glob guard, CLI
+- `tests/unit/signals/test_asyncio.py` — `AsyncioSignalBridge` blocking shutdown, real-signal subprocess tests, `start()`-before-`asyncio.run()` ordering
+- `tests/unit/signals/test_http.py` — `AdminSignalEndpoint` auth, allowlist, rate limit, Unicode control chars, logger parity, 500 `dispatch_failed`
+- `tests/integration/test_signals_integration.py` — end-to-end manager lifecycle and adapter integration

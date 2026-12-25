@@ -1,222 +1,176 @@
-"""Tests for the main signals module API."""
+"""Unit tests for pyfulmen.signals lazy loading, defaults, glob guard, and CLI."""
 
-import signal as stdlib_signal
+from __future__ import annotations
 
-# Test the public API that should be available after import
+import builtins
+import json
+import subprocess
 import sys
 from unittest.mock import patch
 
 import pytest
 
-sys.path.insert(0, "src")
-
-import pyfulmen.signals
-
-
-class TestModuleImport:
-    """Test module import and basic functionality."""
-
-    def test_module_imports_successfully(self):
-        """Test that the module imports without errors."""
-        # This should not raise an exception
-        assert pyfulmen.signals is not None
-
-    def test_public_api_available(self):
-        """Test that all public API functions are available."""
-        # Check that expected functions are in the module
-        assert hasattr(pyfulmen.signals, "get_signals_version")
-        assert hasattr(pyfulmen.signals, "get_signal_metadata")
-        assert hasattr(pyfulmen.signals, "supports_signal")
-        assert hasattr(pyfulmen.signals, "get_module_info")
-
-    def test_module_version(self):
-        """Test module version is set correctly."""
-        assert hasattr(pyfulmen.signals, "__version__")
-        assert pyfulmen.signals.__version__ == "0.1.10"
+import pyfulmen.signals as signals
+from pyfulmen.cli import main as cli_main
+from pyfulmen.signals import (
+    FULMEN_DEFAULT_INT_GRACE_MS,
+    FULMEN_DEFAULT_TERM_GRACE_MS,
+    MAX_SIGNAL_GLOB_PATTERN,
+    DoubleTap,
+    GraceMs,
+    SignalManager,
+    SignalManagerPolicy,
+    SysprimsError,
+    fulmen_default_manager,
+    fulmen_default_policy,
+    get_module_info,
+    match_signal_names,
+)
+from pyfulmen.signals._sysprims_loader import require_sysprims
 
 
-class TestPublicAPI:
-    """Test the public API functions."""
+class TestLazyImportAndMissingExtra:
+    """Importing pyfulmen must never import sysprims; missing extra raises clear ImportError."""
 
-    def test_get_signals_version(self):
-        """Test getting signals version information."""
-        version = pyfulmen.signals.get_signals_version()
-
-        assert isinstance(version, dict)
-        assert "version" in version
-        assert "description" in version
-        assert "schema" in version
-        assert version["version"] == "v1.0.0"
-
-    def test_get_signal_metadata_existing(self):
-        """Test getting metadata for existing signals."""
-        metadata = pyfulmen.signals.get_signal_metadata("SIGTERM")
-
-        assert metadata is not None
-        assert metadata["name"] == "SIGTERM"
-        assert metadata["id"] == "term"
-
-    def test_get_signal_metadata_nonexistent(self):
-        """Test getting metadata for nonexistent signals."""
-        metadata = pyfulmen.signals.get_signal_metadata("SIGNONEXISTENT")
-        assert metadata is None
-
-    def test_supports_signal_interface(self):
-        """Test supports_signal API matches Crucible v0.2.6 contract."""
-        # Test with signal.Signals object (as required by spec)
-        sig = stdlib_signal.SIGTERM
-        assert isinstance(sig, stdlib_signal.Signals)
-
-        result = pyfulmen.signals.supports_signal(sig)
-        assert isinstance(result, bool)
-
-    def test_supports_signal_sigterm(self):
-        """Test supports_signal for SIGTERM."""
-        result = pyfulmen.signals.supports_signal(stdlib_signal.SIGTERM)
-        assert isinstance(result, bool)
-        # SIGTERM should be supported on all platforms
-        assert result is True
-
-    def test_supports_signal_sigint(self):
-        """Test supports_signal for SIGINT."""
-        result = pyfulmen.signals.supports_signal(stdlib_signal.SIGINT)
-        assert isinstance(result, bool)
-        # SIGINT should be supported on all platforms
-        assert result is True
-
-    def test_get_module_info(self):
-        """Test getting comprehensive module information."""
-        info = pyfulmen.signals.get_module_info()
-
-        assert isinstance(info, dict)
-        assert "pyfulmen_version" in info
-        assert "catalog_version" in info
-        assert "python_version" in info
-        assert "platform" in info
-
-        assert info["pyfulmen_version"] == "0.1.10"
-        assert isinstance(info["python_version"], str)
-        assert isinstance(info["platform"], str)
-
-
-class TestPlatformSpecificBehavior:
-    """Test platform-specific behavior."""
-
-    def test_supports_signal_on_current_platform(self):
-        """Test signal support detection on current platform."""
-        # Test a few signals that should have predictable behavior
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGTERM) is True
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGINT) is True
-
-    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
-    @patch("pyfulmen.signals._platform._get_platform_name")
-    def test_supports_signal_windows_behavior(self, mock_platform):
-        """Test signal support detection on Windows."""
-        mock_platform.return_value = "windows"
-
-        # These should be supported on Windows
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGTERM) is True
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGINT) is True
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGQUIT) is True
-
-        # These should NOT be supported on Windows
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGHUP) is False
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGPIPE) is False
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGALRM) is False
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGUSR1) is False
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGUSR2) is False
-
-    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
-    @patch("pyfulmen.signals._platform._get_platform_name")
-    def test_supports_signal_unix_behavior(self, mock_platform):
-        """Test signal support detection on Unix."""
-        mock_platform.return_value = "linux"
-
-        # All standard signals should be supported on Unix
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGTERM) is True
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGINT) is True
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGHUP) is True
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGQUIT) is True
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGPIPE) is True
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGALRM) is True
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGUSR1) is True
-        assert pyfulmen.signals.supports_signal(stdlib_signal.SIGUSR2) is True
-
-
-class TestCatalogIntegration:
-    """Test integration with catalog data."""
-
-    def test_all_catalog_signals_accessible(self):
-        """Test that all signals from catalog are accessible via API."""
-        # Get all signal names from catalog
-        from pyfulmen.signals._catalog import list_all_signals
-
-        catalog_signals = list_all_signals()
-
-        # Test that each can be looked up via public API
-        for signal_name in catalog_signals:
-            metadata = pyfulmen.signals.get_signal_metadata(signal_name)
-            assert metadata is not None, f"Metadata not found for {signal_name}"
-            assert metadata["name"] == signal_name
-
-    def test_signal_metadata_consistency(self):
-        """Test that signal metadata is consistent across APIs."""
-        # Test SIGTERM specifically
-        public_metadata = pyfulmen.signals.get_signal_metadata("SIGTERM")
-
-        assert public_metadata is not None
-        assert public_metadata["name"] == "SIGTERM"
-        assert public_metadata["id"] == "term"
-        assert "default_behavior" in public_metadata
-        assert "description" in public_metadata
-
-
-class TestErrorHandling:
-    """Test error handling and edge cases."""
-
-    def test_invalid_signal_name(self):
-        """Test handling of invalid signal names."""
-        metadata = pyfulmen.signals.get_signal_metadata("")
-        assert metadata is None
-
-        metadata = pyfulmen.signals.get_signal_metadata("INVALID")
-        assert metadata is None
-
-        metadata = pyfulmen.signals.get_signal_metadata("sigterm")  # Wrong case
-        assert metadata is None
-
-    def test_module_info_structure(self):
-        """Test module info has expected structure."""
-        info = pyfulmen.signals.get_module_info()
-
-        # Should not raise any exceptions and have expected keys
-        required_keys = ["pyfulmen_version", "catalog_version", "python_version", "platform"]
-        for key in required_keys:
-            assert key in info, f"Missing key in module info: {key}"
-            assert info[key] is not None, f"None value for key: {key}"
-
-
-class TestPerformanceRequirements:
-    """Test performance-related requirements."""
-
-    def test_import_performance(self):
-        """Test that module import meets performance requirements."""
-        import timeit
-
-        # Test import time (should be < 5ms per requirements)
-        import_time = timeit.timeit("import sys; sys.path.insert(0, 'src'); import pyfulmen.signals", number=10)
-
-        avg_time_per_import = import_time / 10
-        assert avg_time_per_import < 0.005, f"Import too slow: {avg_time_per_import:.4f}s"
-
-    def test_api_call_performance(self):
-        """Test that API calls are reasonably fast."""
-        import timeit
-
-        # Test get_signals_version performance
-        version_time = timeit.timeit(
-            "get_signals_version()", number=1000, globals={"get_signals_version": pyfulmen.signals.get_signals_version}
+    def test_import_pyfulmen_does_not_import_sysprims(self) -> None:
+        code = (
+            "import sys, pyfulmen\n"
+            "assert 'sysprims' not in sys.modules, 'sysprims eagerly imported'\n"
+            "assert 'pyfulmen.signals' not in sys.modules, 'pyfulmen.signals eagerly imported'\n"
+            "print('LAZY_OK')\n"
         )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "LAZY_OK" in proc.stdout
 
-        avg_time_per_call = version_time / 1000
-        assert avg_time_per_call < 0.001, f"API call too slow: {avg_time_per_call:.6f}s"
+    def test_star_import_pyfulmen_does_not_import_sysprims(self) -> None:
+        code = (
+            "import sys\n"
+            "from pyfulmen import *  # noqa: F403\n"
+            "assert 'sysprims' not in sys.modules, 'star import eagerly imported sysprims'\n"
+            "assert 'pyfulmen.signals' not in sys.modules, 'star import eagerly imported pyfulmen.signals'\n"
+            "print('STAR_IMPORT_OK')\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "STAR_IMPORT_OK" in proc.stdout
+
+    def test_require_sysprims_missing_extra_raises_clear_import_error(self) -> None:
+        real_import = builtins.__import__
+
+        def _blocked_import(name: str, *args: object, **kwargs: object) -> object:
+            if name == "sysprims":
+                raise ImportError("No module named 'sysprims'")
+            return real_import(name, *args, **kwargs)
+
+        with (
+            patch.dict(sys.modules, {"sysprims": None}),
+            patch("builtins.__import__", side_effect=_blocked_import),
+            pytest.raises(ImportError, match=r"pyfulmen\[signals\]"),
+        ):
+            require_sysprims()
+
+
+class TestFulmenDefaults:
+    """Verify fulmen_default_policy() and fulmen_default_manager() shapes."""
+
+    def test_default_constants(self) -> None:
+        assert FULMEN_DEFAULT_INT_GRACE_MS == 5_000
+        assert FULMEN_DEFAULT_TERM_GRACE_MS == 30_000
+        assert MAX_SIGNAL_GLOB_PATTERN == 64
+
+    def test_fulmen_default_policy_unix(self) -> None:
+        with patch.object(sys, "platform", "linux"):
+            policy = fulmen_default_policy()
+        assert isinstance(policy, SignalManagerPolicy)
+        assert policy.subscriptions == ("int", "term", "hup")
+        assert policy.double_tap == DoubleTap.from_catalog()
+        assert policy.grace_ms == GraceMs(int=5_000, term=30_000)
+
+    def test_fulmen_default_policy_windows(self) -> None:
+        with patch.object(sys, "platform", "win32"):
+            policy = fulmen_default_policy()
+        assert policy.subscriptions == ("int", "term")
+        assert policy.double_tap == DoubleTap.from_catalog()
+        assert policy.grace_ms == GraceMs(int=5_000, term=30_000)
+
+    def test_fulmen_default_manager_is_inert_and_has_exit_adapter(self) -> None:
+        manager = fulmen_default_manager()
+        assert isinstance(manager, SignalManager)
+        assert manager.state()["phase"] == "running"
+        assert manager._exit_adapter is not None  # noqa: SLF001
+        # Closing an unstarted manager is idempotent
+        manager.close()
+        manager.close()
+
+
+class TestMatchSignalNamesGuard:
+    """Verify MAX_SIGNAL_GLOB_PATTERN input cap before delegating to sysprims."""
+
+    def test_valid_glob_matches_signals(self) -> None:
+        matches = match_signal_names("SIGUSR*")
+        assert matches == ["SIGUSR1", "SIGUSR2"]
+
+    def test_pattern_at_max_length_allowed(self) -> None:
+        assert match_signal_names("*" * MAX_SIGNAL_GLOB_PATTERN) == match_signal_names("*")
+
+    def test_pattern_exceeding_max_length_rejected(self) -> None:
+        with pytest.raises(SysprimsError, match="maximum length"):
+            match_signal_names("a" * (MAX_SIGNAL_GLOB_PATTERN + 1))
+
+    def test_non_string_pattern_rejected(self) -> None:
+        with pytest.raises(SysprimsError, match="must be a string"):
+            match_signal_names(123)  # type: ignore[arg-type]
+
+
+class TestModuleInfoAndCLI:
+    """Verify get_module_info() and pyfulmen signals CLI commands."""
+
+    def test_get_module_info_structure(self) -> None:
+        info = get_module_info()
+        assert info["name"] == "PyFulmen Signals"
+        assert info["catalog_source"]["contract"] == "contract:process-catalog/v0"
+        assert info["platform"] == sys.platform
+        assert hasattr(signals, "SignalManager")
+
+    def test_cli_signals_info_json(self, capsys: pytest.CaptureFixture[str]) -> None:
+        rc = cli_main(["signals", "info", "--format", "json"])
+        assert rc == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["catalog_source"]["contract"] == "contract:process-catalog/v0"
+
+    def test_cli_signals_list_json(self, capsys: pytest.CaptureFixture[str]) -> None:
+        rc = cli_main(["signals", "list", "--format", "json", "--platform", "all"])
+        assert rc == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert len(payload) == 9
+        by_name = {item["signal"]: item for item in payload}
+        assert by_name["SIGTERM"]["platforms"]["windows"] is True
+        assert by_name["SIGINT"]["platforms"]["windows"] is True
+        assert by_name["SIGKILL"]["platforms"]["linux"] is False
+        assert by_name["SIGKILL"]["platforms"]["darwin"] is False
+        assert by_name["SIGKILL"]["platforms"]["windows"] is False
+
+    def test_cli_signals_list_unknown_platform_does_not_default_to_linux(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with patch.object(sys, "platform", "openbsd7"):
+            rc = cli_main(["signals", "list", "--format", "json"])
+        assert rc == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert all(item["supported"] is False for item in payload)
+        assert all(item["platform_support"] == "unsupported" for item in payload)
+
+    def test_cli_signals_windows_fallback_json(self, capsys: pytest.CaptureFixture[str]) -> None:
+        rc = cli_main(["signals", "windows-fallback", "--format", "json"])
+        assert rc == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert "SIGHUP" in payload["documentation"]

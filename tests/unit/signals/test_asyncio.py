@@ -1,493 +1,391 @@
-"""Tests for asyncio integration."""
+"""Unit and real-signal subprocess tests for AsyncioSignalBridge."""
+
+from __future__ import annotations
 
 import asyncio
-import signal as stdlib_signal
-from unittest.mock import MagicMock, patch
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
-from pyfulmen.signals._asyncio import (
-    AsyncioIntegration,
-    AsyncSignalHandler,
-    create_async_safe_handler,
-    get_running_loop,
-    is_asyncio_available,
-    register_with_asyncio_if_available,
-    reset_asyncio_detection,
-    wrap_async_handler,
+from pyfulmen.signals import (
+    AsyncioSignalBridge,
+    SignalManager,
+    SignalManagerPolicy,
+    bind_asyncio_reload,
+    bind_asyncio_shutdown,
+    bind_asyncio_signal,
 )
 
 
-class TestAsyncioIntegration:
-    """Test asyncio integration class."""
-
-    def test_initialization(self):
-        """Test AsyncioIntegration initialization."""
-        integration = AsyncioIntegration()
-
-        assert integration._loop is None
-        assert not integration._loop_checked
-        assert integration._lock is not None
-
-    @patch("asyncio.get_running_loop")
-    def test_get_running_loop_with_loop(self, mock_get_loop):
-        """Test getting running loop when loop exists."""
-        mock_loop = MagicMock()
-        mock_get_loop.return_value = mock_loop
-
-        integration = AsyncioIntegration()
-        loop = integration.get_running_loop()
-
-        assert loop is mock_loop
-        assert integration._loop is mock_loop
-        assert integration._loop_checked
-        mock_get_loop.assert_called_once()
-
-    @patch("asyncio.get_running_loop")
-    def test_get_running_loop_no_loop(self, mock_get_loop):
-        """Test getting running loop when no loop exists."""
-        mock_get_loop.side_effect = RuntimeError("no running event loop")
-
-        integration = AsyncioIntegration()
-        loop = integration.get_running_loop()
-
-        assert loop is None
-        assert integration._loop is None
-        assert integration._loop_checked
-
-    @patch("asyncio.get_running_loop")
-    def test_get_running_loop_cached(self, mock_get_loop):
-        """Test that running loop is cached after first call."""
-        mock_loop = MagicMock()
-        mock_get_loop.return_value = mock_loop
-
-        integration = AsyncioIntegration()
-
-        # First call
-        loop1 = integration.get_running_loop()
-        # Second call
-        loop2 = integration.get_running_loop()
-
-        assert loop1 is mock_loop
-        assert loop2 is mock_loop
-        # Should only call get_running_loop once
-        mock_get_loop.assert_called_once()
-
-    @patch("asyncio.get_running_loop")
-    def test_register_async_handler_with_loop(self, mock_get_loop):
-        """Test registering async handler when loop is available."""
-        mock_loop = MagicMock()
-        mock_get_loop.return_value = mock_loop
-
-        integration = AsyncioIntegration()
-
-        async def async_handler():
-            await asyncio.sleep(0.1)
-
-        result = integration.register_async_handler(stdlib_signal.SIGTERM, async_handler)
-
-        assert result is True
-        mock_loop.add_signal_handler.assert_called_once()
-
-        # Check the wrapper was created correctly
-        call_args = mock_loop.add_signal_handler.call_args
-        assert call_args[0][0] == stdlib_signal.SIGTERM
-        assert callable(call_args[0][1])
-
-    @patch("asyncio.get_running_loop")
-    def test_register_sync_handler_with_loop(self, mock_get_loop):
-        """Test registering sync handler when loop is available."""
-        mock_loop = MagicMock()
-        mock_get_loop.return_value = mock_loop
-
-        integration = AsyncioIntegration()
-
-        def sync_handler():
-            pass
-
-        result = integration.register_async_handler(stdlib_signal.SIGTERM, sync_handler)
-
-        assert result is True
-        mock_loop.add_signal_handler.assert_called_once()
-
-    @patch("asyncio.get_running_loop")
-    def test_register_async_handler_no_loop(self, mock_get_loop):
-        """Test registering handler when no loop is available."""
-        mock_get_loop.side_effect = RuntimeError("no running event loop")
-
-        integration = AsyncioIntegration()
-
-        def handler():
-            pass
-
-        result = integration.register_async_handler(stdlib_signal.SIGTERM, handler)
-
-        assert result is False
-        mock_get_loop.assert_called_once()
-
-    @patch("asyncio.get_running_loop")
-    def test_register_async_handler_loop_error(self, mock_get_loop):
-        """Test registering handler when loop doesn't support signals."""
-        mock_loop = MagicMock()
-        mock_get_loop.return_value = mock_loop
-        mock_loop.add_signal_handler.side_effect = NotImplementedError("not supported")
-
-        integration = AsyncioIntegration()
-
-        def handler():
-            pass
-
-        result = integration.register_async_handler(stdlib_signal.SIGTERM, handler)
-
-        assert result is False
-
-    @patch("asyncio.get_running_loop")
-    def test_is_async_available_true(self, mock_get_loop):
-        """Test is_async_available returns True when loop exists."""
-        mock_loop = MagicMock()
-        mock_get_loop.return_value = mock_loop
-
-        integration = AsyncioIntegration()
-
-        assert integration.is_async_available() is True
-
-    @patch("asyncio.get_running_loop")
-    def test_is_async_available_false(self, mock_get_loop):
-        """Test is_async_available returns False when no loop."""
-        mock_get_loop.side_effect = RuntimeError("no running event loop")
-
-        integration = AsyncioIntegration()
-
-        assert integration.is_async_available() is False
-
-    def test_reset(self):
-        """Test resetting integration state."""
-        integration = AsyncioIntegration()
-
-        # Set some state
-        integration._loop = MagicMock()
-        integration._loop_checked = True
-
-        # Reset
-        integration.reset()
-
-        assert integration._loop is None
-        assert not integration._loop_checked
-
-
-class TestAsyncSignalHandler:
-    """Test AsyncSignalHandler class."""
-
-    def test_async_handler_creation(self):
-        """Test creating async handler."""
-
-        async def async_handler():
-            await asyncio.sleep(0.1)
-
-        wrapper = AsyncSignalHandler(async_handler)
-
-        assert wrapper._handler is async_handler
-        assert wrapper.is_async() is True
-
-    def test_sync_handler_creation(self):
-        """Test creating sync handler."""
-
-        def sync_handler():
-            pass
-
-        wrapper = AsyncSignalHandler(sync_handler)
-
-        assert wrapper._handler is sync_handler
-        assert wrapper.is_async() is False
-
-    @pytest.mark.asyncio
-    async def test_call_async_handler_with_loop(self):
-        """Test calling async handler with running loop."""
-
-        # Reset asyncio detection to ensure fresh state
-        reset_asyncio_detection()
-
-        # This test requires an actual running loop
-        async def async_handler():
-            await asyncio.sleep(0.001)
-            return "async_result"
-
-        wrapper = AsyncSignalHandler(async_handler)
-
-        # Test with actual event loop (pytest-asyncio provides this)
-        result = wrapper()
-        # Should create a task or future
-        assert asyncio.isfuture(result)
-        # Wait for the task to complete
-        if asyncio.isfuture(result):
-            final_result = await result
-        else:
-            final_result = result
-
-        # The result should be completed
-        assert final_result == "async_result"
-
-    @patch("pyfulmen.signals._asyncio.get_running_loop")
-    @patch("asyncio.run")
-    def test_call_async_handler_no_loop(self, mock_run, mock_get_loop):
-        """Test calling async handler without running loop."""
-        mock_get_loop.return_value = None
-        mock_run.return_value = "async_result"
-
-        async def async_handler():
-            await asyncio.sleep(0.1)
-            return "async_result"
-
-        wrapper = AsyncSignalHandler(async_handler)
-        result = wrapper()
-
-        # Should run in new event loop
-        mock_run.assert_called_once()
-        assert result == "async_result"
-
-    @patch("pyfulmen.signals._asyncio.get_running_loop")
-    def test_call_sync_handler_with_loop(self, mock_get_loop):
-        """Test calling sync handler with running loop."""
-        mock_get_loop.return_value = MagicMock()
-
-        def sync_handler():
-            return "sync_result"
-
-        wrapper = AsyncSignalHandler(sync_handler)
-        result = wrapper()
-
-        # Should call directly
-        assert result == "sync_result"
-
-    @patch("pyfulmen.signals._asyncio.get_running_loop")
-    def test_call_sync_handler_no_loop(self, mock_get_loop):
-        """Test calling sync handler without running loop."""
-        mock_get_loop.return_value = None
-
-        def sync_handler():
-            return "sync_result"
-
-        wrapper = AsyncSignalHandler(sync_handler)
-        result = wrapper()
-
-        # Should call directly
-        assert result == "sync_result"
-
-
-class TestGlobalFunctions:
-    """Test global asyncio integration functions."""
-
-    @patch("pyfulmen.signals._asyncio._asyncio_integration")
-    def test_register_with_asyncio_if_available_success(self, mock_integration):
-        """Test successful registration with asyncio."""
-        mock_integration.register_async_handler.return_value = True
-
-        def handler():
-            pass
-
-        result = register_with_asyncio_if_available(stdlib_signal.SIGTERM, handler)
-
-        assert result is True
-        mock_integration.register_async_handler.assert_called_once_with(stdlib_signal.SIGTERM, handler)
-
-    @patch("pyfulmen.signals._asyncio._asyncio_integration")
-    def test_register_with_asyncio_if_available_failure(self, mock_integration):
-        """Test failed registration with asyncio."""
-        mock_integration.register_async_handler.return_value = False
-
-        def handler():
-            pass
-
-        result = register_with_asyncio_if_available(stdlib_signal.SIGTERM, handler)
-
-        assert result is False
-
-    @patch("pyfulmen.signals._asyncio._asyncio_integration")
-    def test_is_asyncio_available_true(self, mock_integration):
-        """Test is_asyncio_available returns True."""
-        mock_integration.is_async_available.return_value = True
-
-        result = is_asyncio_available()
-
-        assert result is True
-        mock_integration.is_async_available.assert_called_once()
-
-    @patch("pyfulmen.signals._asyncio._asyncio_integration")
-    def test_is_asyncio_available_false(self, mock_integration):
-        """Test is_asyncio_available returns False."""
-        mock_integration.is_async_available.return_value = False
-
-        result = is_asyncio_available()
-
-        assert result is False
-        mock_integration.is_async_available.assert_called_once()
-
-    @patch("pyfulmen.signals._asyncio._asyncio_integration")
-    def test_get_running_loop_with_loop(self, mock_integration):
-        """Test get_running_loop returns loop."""
-        mock_loop = MagicMock()
-        mock_integration.get_running_loop.return_value = mock_loop
-
-        result = get_running_loop()
-
-        assert result is mock_loop
-        mock_integration.get_running_loop.assert_called_once()
-
-    @patch("pyfulmen.signals._asyncio._asyncio_integration")
-    def test_get_running_loop_no_loop(self, mock_integration):
-        """Test get_running_loop returns None."""
-        mock_integration.get_running_loop.return_value = None
-
-        result = get_running_loop()
-
-        assert result is None
-        mock_integration.get_running_loop.assert_called_once()
-
-    @patch("pyfulmen.signals._asyncio._asyncio_integration")
-    def test_reset_asyncio_detection(self, mock_integration):
-        """Test reset_asyncio_detection."""
-        reset_asyncio_detection()
-
-        mock_integration.reset.assert_called_once()
-
-
-class TestWrapAsyncHandler:
-    """Test async handler wrapping."""
-
-    def test_wrap_async_handler(self):
-        """Test wrapping async handler."""
-
-        async def async_handler():
-            await asyncio.sleep(0.1)
-            return "async_result"
-
-        wrapper = wrap_async_handler(async_handler)
-
-        assert isinstance(wrapper, AsyncSignalHandler)
-        assert wrapper._handler is async_handler
-        assert wrapper.is_async() is True
-
-    def test_wrap_sync_handler(self):
-        """Test wrapping sync handler."""
-
-        def sync_handler():
-            return "sync_result"
-
-        wrapper = wrap_async_handler(sync_handler)
-
-        assert isinstance(wrapper, AsyncSignalHandler)
-        assert wrapper._handler is sync_handler
-        assert wrapper.is_async() is False
-
-
-class TestCreateAsyncSafeHandler:
-    """Test creating async-safe handlers."""
-
-    @patch("pyfulmen.signals._asyncio.is_asyncio_available")
-    @patch("pyfulmen.signals._asyncio.asyncio.iscoroutinefunction")
-    def test_create_async_safe_handler_with_asyncio_and_async_handler(self, mock_iscoro, mock_is_async):
-        """Test async-safe handler with asyncio available and async handler."""
-        mock_is_async.return_value = True
-        mock_iscoro.return_value = True
-
-        async def async_handler():
-            await asyncio.sleep(0.1)
-            return "async_result"
-
-        safe_handler = create_async_safe_handler(async_handler)
-        result = safe_handler()
-
-        # Should call async handler directly (returns coroutine)
-        mock_is_async.assert_called_once()
-        # Result should be a coroutine when asyncio is available
-        assert asyncio.iscoroutine(result)
-
-    @patch("pyfulmen.signals._asyncio.is_asyncio_available")
-    @patch("pyfulmen.signals._asyncio.asyncio.iscoroutinefunction")
-    def test_create_async_safe_handler_with_asyncio_and_sync_handler(self, mock_iscoro, mock_is_async):
-        """Test async-safe handler with asyncio available and sync handler."""
-        mock_is_async.return_value = True
-        mock_iscoro.return_value = False
-
-        def sync_handler():
-            return "sync_result"
-
-        safe_handler = create_async_safe_handler(sync_handler)
-        result = safe_handler()
-
-        # Should call sync handler directly
-        mock_is_async.assert_called_once()
-        assert result == "sync_result"
-
-    @patch("pyfulmen.signals._asyncio.is_asyncio_available")
-    @patch("pyfulmen.signals._asyncio.asyncio.iscoroutinefunction")
-    @patch("asyncio.run")
-    def test_create_async_safe_handler_no_asyncio_async_handler(self, mock_run, mock_iscoro, mock_is_async):
-        """Test async-safe handler without asyncio and async handler."""
-        mock_is_async.return_value = False
-        mock_iscoro.return_value = True
-        mock_run.return_value = "async_result"
-
-        async def async_handler():
-            await asyncio.sleep(0.1)
-            return "async_result"
-
-        safe_handler = create_async_safe_handler(async_handler)
-        result = safe_handler()
-
-        # Should run async handler in new event loop
-        mock_is_async.assert_called_once()
-        mock_run.assert_called_once()
-        assert result == "async_result"
-
-    @patch("pyfulmen.signals._asyncio.is_asyncio_available")
-    @patch("pyfulmen.signals._asyncio.asyncio.iscoroutinefunction")
-    def test_create_async_safe_handler_no_asyncio_sync_handler(self, mock_iscoro, mock_is_async):
-        """Test async-safe handler without asyncio and sync handler."""
-        mock_is_async.return_value = False
-        mock_iscoro.return_value = False
-
-        def sync_handler():
-            return "sync_result"
-
-        safe_handler = create_async_safe_handler(sync_handler)
-        result = safe_handler()
-
-        # Should call sync handler directly
-        mock_is_async.assert_called_once()
-        assert result == "sync_result"
-
-    @patch("pyfulmen.signals._asyncio.is_asyncio_available")
-    def test_create_async_safe_handler_with_fallback(self, mock_is_async):
-        """Test async-safe handler with fallback."""
-        mock_is_async.return_value = False
-
-        def primary_handler():
-            return "primary"
-
-        def fallback_handler():
-            return "fallback"
-
-        safe_handler = create_async_safe_handler(primary_handler, fallback=fallback_handler)
-        result = safe_handler()
-
-        # Should use fallback when no asyncio
-        mock_is_async.assert_called_once()
-        assert result == "fallback"
-
-    @patch("pyfulmen.signals._asyncio.is_asyncio_available")
-    def test_create_async_safe_handler_error_handling(self, mock_is_async):
-        """Test async-safe handler error handling."""
-        mock_is_async.return_value = True
-
-        def failing_handler():
-            raise ValueError("Test error")
-
-        safe_handler = create_async_safe_handler(failing_handler)
-
-        # Should not raise exception
-        with patch("builtins.print") as mock_print:
-            result = safe_handler()
-
-        mock_print.assert_called()
-        assert "Error in async-safe signal handler" in str(mock_print.call_args)
+@pytest.mark.asyncio
+async def test_bridge_on_shutdown_blocks_callback_thread_until_async_hook_finishes() -> None:
+    """on_shutdown must block sysprims' callback thread until the async hook finishes."""
+    loop = asyncio.get_running_loop()
+    loop_thread_id = threading.get_ident()
+    events: list[str] = []
+
+    manager = SignalManager(SignalManagerPolicy(subscriptions=("int", "term")))
+    bridge = AsyncioSignalBridge(manager, loop=loop)
+
+    async def slow_hook(sig_id: str) -> None:
+        events.append(f"start:{sig_id}:{threading.get_ident() == loop_thread_id}")
+        await asyncio.sleep(0.15)
+        events.append(f"end:{sig_id}")
+
+    bridge.on_shutdown(slow_hook)
+
+    def _worker() -> None:
+        for fn in manager._shutdown_hooks:  # noqa: SLF001
+            fn("term")
+        events.append("worker_returned")
+
+    t = threading.Thread(target=_worker)
+    t.start()
+    while t.is_alive():
+        await asyncio.sleep(0.02)
+    t.join(timeout=5.0)
+
+    assert events == ["start:term:True", "end:term", "worker_returned"]
+
+
+@pytest.mark.asyncio
+async def test_bridge_on_shutdown_supports_sync_and_awaitable_and_propagates_errors() -> None:
+    """on_shutdown handles sync hooks, awaitable-returning hooks, and propagates exceptions."""
+    loop = asyncio.get_running_loop()
+    seen: list[str] = []
+
+    manager = SignalManager(SignalManagerPolicy(subscriptions=("int", "term")))
+    bridge = AsyncioSignalBridge(manager, loop=loop)
+
+    def sync_hook(sig_id: str) -> None:
+        seen.append(f"sync:{sig_id}")
+
+    def awaitable_hook(sig_id: str) -> Any:
+        async def _inner() -> None:
+            await asyncio.sleep(0.02)
+            seen.append(f"awaitable:{sig_id}")
+
+        return _inner()
+
+    async def failing_hook(_sig_id: str) -> None:
+        raise RuntimeError("boom-from-async-hook")
+
+    async def timeout_hook(_sig_id: str) -> None:
+        raise TimeoutError("hook-timeout")
+
+    bridge.on_shutdown(sync_hook)
+    bridge.on_shutdown(awaitable_hook)
+    bridge.on_shutdown(failing_hook)
+    bridge.on_shutdown(timeout_hook)
+
+    caught: list[Exception] = []
+
+    def _worker() -> None:
+        hooks = list(manager._shutdown_hooks)  # noqa: SLF001
+        hooks[0]("term")
+        hooks[1]("term")
+        for hook in hooks[2:]:
+            try:
+                hook("term")
+            except (RuntimeError, TimeoutError) as exc:
+                caught.append(exc)
+
+    t = threading.Thread(target=_worker)
+    t.start()
+    while t.is_alive():
+        await asyncio.sleep(0.02)
+    t.join(timeout=5.0)
+
+    assert seen == ["sync:term", "awaitable:term"]
+    assert len(caught) == 2
+    assert "boom-from-async-hook" in str(caught[0])
+    assert isinstance(caught[1], TimeoutError)
+    assert "hook-timeout" in str(caught[1])
+
+
+@pytest.mark.asyncio
+async def test_bridge_never_calls_loop_add_signal_handler() -> None:
+    """AsyncioSignalBridge must never register competing OS handlers on the loop."""
+    loop = asyncio.get_running_loop()
+    add_handler_spy = MagicMock(side_effect=AssertionError("add_signal_handler must not be called"))
+
+    original = getattr(loop, "add_signal_handler", None)
+    try:
+        loop.add_signal_handler = add_handler_spy  # type: ignore[method-assign]
+        manager = SignalManager(SignalManagerPolicy(subscriptions=("int", "term")))
+        bind_asyncio_signal(manager, "term", lambda sig: None, loop=loop)
+        bind_asyncio_shutdown(manager, lambda sig: None, loop=loop)
+        bind_asyncio_reload(manager, lambda: None, loop=loop)
+    finally:
+        if original is not None:
+            loop.add_signal_handler = original  # type: ignore[method-assign]
+
+    add_handler_spy.assert_not_called()
+
+
+def test_bridge_handles_closed_loop_gracefully() -> None:
+    """Dispatching after the event loop closes must not raise RuntimeError."""
+    loop = asyncio.new_event_loop()
+    called: list[Any] = []
+    manager = SignalManager(SignalManagerPolicy(subscriptions=("int", "term")))
+    bridge = AsyncioSignalBridge(manager, loop=loop)
+    bridge.on("term", lambda sig: called.append(sig))
+    bridge.on_shutdown(lambda sig: called.append(sig))
+    loop.close()
+
+    for fn in manager._signal_handlers["term"]:  # noqa: SLF001
+        fn("term")
+    for fn in manager._shutdown_hooks:  # noqa: SLF001
+        fn("term")
+    assert called == []
+
+
+def test_bridge_on_shutdown_does_not_hang_on_idle_or_stopped_loop() -> None:
+    """on_shutdown returns promptly if an explicit loop is not running or stops mid-hook."""
+    # 1) Open but non-running loop must return immediately (never hang)
+    idle_loop = asyncio.new_event_loop()
+    try:
+        manager = SignalManager(SignalManagerPolicy(subscriptions=("int", "term")))
+        bridge = AsyncioSignalBridge(manager, loop=idle_loop)
+        bridge.on_shutdown(lambda _sig: None)
+        for fn in manager._shutdown_hooks:  # noqa: SLF001
+            fn("term")
+    finally:
+        idle_loop.close()
+
+    # 2) Running loop stopped while async hook is suspended must unblock promptly
+    loop = asyncio.new_event_loop()
+    started = threading.Event()
+
+    def _run_loop() -> None:
+        asyncio.set_event_loop(loop)
+        loop.run_forever()
+
+    loop_thread = threading.Thread(target=_run_loop, daemon=True)
+    loop_thread.start()
+    try:
+        # Wait until loop is running
+        deadline = time.monotonic() + 5.0
+        while not loop.is_running() and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        manager2 = SignalManager(SignalManagerPolicy(subscriptions=("int", "term")))
+        bridge2 = AsyncioSignalBridge(manager2, loop=loop)
+
+        async def _suspended_hook(_sig: str) -> None:
+            started.set()
+            await asyncio.sleep(30.0)
+
+        bridge2.on_shutdown(_suspended_hook)
+
+        worker_done = threading.Event()
+
+        def _worker() -> None:
+            for fn in manager2._shutdown_hooks:  # noqa: SLF001
+                fn("term")
+            worker_done.set()
+
+        w = threading.Thread(target=_worker, daemon=True)
+        w.start()
+        assert started.wait(timeout=5.0)
+        loop.call_soon_threadsafe(loop.stop)
+        assert worker_done.wait(timeout=5.0)
+        w.join(timeout=5.0)
+    finally:
+        if loop.is_running():
+            loop.call_soon_threadsafe(loop.stop)
+        loop_thread.join(timeout=5.0)
+        loop.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX SIGTERM/SIGINT subprocess signaling")
+class TestAsyncioRealSignalSubprocess:
+    """Real-signal subprocess proofs for deadlines, double-tap, and asyncio.run() ordering."""
+
+    def _spawn(self, code: str) -> subprocess.Popen[str]:
+        return subprocess.Popen(
+            [sys.executable, "-u", "-c", code],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    def _wait_ready(self, proc: subprocess.Popen[str], timeout: float = 10.0) -> None:
+        assert proc.stdout is not None
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            line = proc.stdout.readline()
+            if "READY" in line:
+                return
+            if proc.poll() is not None:
+                stderr = proc.stderr.read() if proc.stderr else ""
+                raise AssertionError(f"Subprocess exited early rc={proc.returncode}: {stderr}")
+        raise AssertionError("Timed out waiting for subprocess READY")
+
+    def test_slow_async_shutdown_hook_hits_term_deadline_and_exits_143(self) -> None:
+        code = """
+import asyncio, os, signal
+from pyfulmen.signals import AsyncioSignalBridge, DoubleTap, GraceMs, SignalManager, SignalManagerPolicy
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+policy = SignalManagerPolicy(
+    subscriptions=("int", "term"),
+    double_tap=DoubleTap.from_catalog(),
+    grace_ms=GraceMs(int=1500, term=500),
+)
+manager = SignalManager(policy)
+manager.set_exit_adapter(os._exit)
+
+async def main():
+    bridge = AsyncioSignalBridge(manager)
+    async def slow_cleanup(_sig_id):
+        await asyncio.sleep(5.0)
+    bridge.on_shutdown(slow_cleanup)
+    print("READY", flush=True)
+    await asyncio.sleep(10.0)
+
+with manager:
+    asyncio.run(main())
+"""
+        proc = self._spawn(code)
+        try:
+            self._wait_ready(proc)
+            os.kill(proc.pid, signal.SIGTERM)
+            rc = proc.wait(timeout=5.0)
+            assert rc == 143
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+    def test_double_int_forces_exit_130_during_slow_async_hook(self) -> None:
+        code = """
+import asyncio, os, signal
+from pyfulmen.signals import AsyncioSignalBridge, DoubleTap, GraceMs, SignalManager, SignalManagerPolicy
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+policy = SignalManagerPolicy(
+    subscriptions=("int", "term"),
+    double_tap=DoubleTap.from_catalog(),
+    grace_ms=GraceMs(int=5000, term=5000),
+)
+manager = SignalManager(policy)
+manager.set_exit_adapter(os._exit)
+
+async def main():
+    bridge = AsyncioSignalBridge(manager)
+    async def slow_cleanup(_sig_id):
+        await asyncio.sleep(5.0)
+    bridge.on_shutdown(slow_cleanup)
+    print("READY", flush=True)
+    await asyncio.sleep(10.0)
+
+with manager:
+    asyncio.run(main())
+"""
+        proc = self._spawn(code)
+        try:
+            self._wait_ready(proc)
+            os.kill(proc.pid, signal.SIGINT)
+            time.sleep(0.15)
+            os.kill(proc.pid, signal.SIGINT)
+            rc = proc.wait(timeout=5.0)
+            assert rc == 130
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+    def test_quick_async_shutdown_hook_completes_cleanly(self) -> None:
+        code = """
+import asyncio, os, signal
+from pyfulmen.signals import AsyncioSignalBridge, DoubleTap, GraceMs, SignalManager, SignalManagerPolicy
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+policy = SignalManagerPolicy(
+    subscriptions=("int", "term"),
+    double_tap=DoubleTap.from_catalog(),
+    grace_ms=GraceMs(int=2000, term=2000),
+)
+manager = SignalManager(policy)
+manager.set_exit_adapter(os._exit)
+
+async def main():
+    done = asyncio.Event()
+    bridge = AsyncioSignalBridge(manager)
+    async def quick_cleanup(_sig_id):
+        await asyncio.sleep(0.1)
+        done.set()
+    bridge.on_shutdown(quick_cleanup)
+    print("READY", flush=True)
+    await done.wait()
+
+with manager:
+    asyncio.run(main())
+print("CLEAN_EXIT", flush=True)
+"""
+        proc = self._spawn(code)
+        try:
+            self._wait_ready(proc)
+            os.kill(proc.pid, signal.SIGTERM)
+            rc = proc.wait(timeout=5.0)
+            out = proc.stdout.read() if proc.stdout else ""
+            assert rc == 0
+            assert "CLEAN_EXIT" in out
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+    def test_start_inside_asyncio_run_raises_foreign_handler_but_start_before_works(self) -> None:
+        code = """
+import asyncio, signal
+from pyfulmen.signals import AsyncioSignalBridge, SignalManagerError, fulmen_default_manager
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+async def bad_order():
+    m = fulmen_default_manager()
+    try:
+        m.start()
+    except SignalManagerError as exc:
+        assert exc.reason_code == "foreign_handler", exc.reason_code
+        print("BAD_ORDER_FOREIGN_HANDLER", flush=True)
+    else:
+        raise AssertionError("Expected foreign_handler when start() runs inside asyncio.run()")
+
+asyncio.run(bad_order())
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+manager = fulmen_default_manager()
+async def good_order():
+    bridge = AsyncioSignalBridge(manager)
+    bridge.on_shutdown(lambda _sig: None)
+    print("GOOD_ORDER_OK", flush=True)
+
+with manager:
+    asyncio.run(good_order())
+"""
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10.0,
+        )
+        assert "BAD_ORDER_FOREIGN_HANDLER" in proc.stdout
+        assert "GOOD_ORDER_OK" in proc.stdout

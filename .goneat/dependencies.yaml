@@ -69,6 +69,10 @@ cooling:
       reason: "Internal FulmenHQ package (synced from SSOT)"
       approved_by: "@3leapsdave"
       approved_date: "2026-01-05"
+    - pattern: "sysprims"
+      reason: "Internal 3leaps estate package (cooling-exempt)"
+      approved_by: "@3leapsdave"
+      approved_date: "2026-12-25"
 # ============================================================================
 # PYTHON-SPECIFIC SETTINGS
 # ============================================================================

@@ -163,60 +163,71 @@ The module follows this precedence order for discovering identity files:
 
 📖 **[Complete Application Identity Documentation](src/pyfulmen/appidentity/README.md)** for detailed API reference, testing utilities, and troubleshooting.
 
-## Signal Handling (v0.1.10+)
+## Signal Handling (v0.3.0+ — `pyfulmen[signals]`)
 
-PyFulmen provides enterprise-grade signal handling with cross-platform support, Windows HTTP fallbacks, and asyncio integration. The `pyfulmen.signals` module implements the Crucible signal-handling standard with progressive interface design.
+PyFulmen delegates signal catalogs, the policy reducer, and runtime `SignalManager` to **`sysprims`** via the optional `pyfulmen[signals]` extra (`pip install 'pyfulmen[signals]'`), keeping bare `import pyfulmen` free of native dependencies.
 
 ### Quick Start
 
 ```python
-from pyfulmen.signals import on_shutdown, on_reload
+from pyfulmen.signals import fulmen_default_manager
 
-def cleanup_handler():
-    print("Shutting down gracefully...")
+manager = fulmen_default_manager()
+manager.on_shutdown(lambda sig_id: print(f"Shutting down on {sig_id}..."))
+manager.on_reload(lambda: print("Reloading configuration..."))
 
-def reload_handler():
-    print("Reloading configuration...")
-
-# Register handlers - zero complexity defaults
-on_shutdown(cleanup_handler)
-on_reload(reload_handler)
+with manager:
+    manager.wait()
 ```
 
-### Cross-Platform Support
+### Asyncio Integration
+
+`asyncio.run()` installs its own `SIGINT` handler, so start the manager on the main thread **before** calling `asyncio.run()`, then attach `AsyncioSignalBridge` inside `main()`:
 
 ```python
-from pyfulmen.signals import supports_signal, get_signal_metadata
-import signal
+import asyncio
+from pyfulmen.signals import AsyncioSignalBridge, fulmen_default_manager
 
-# Check signal support on current platform
-if supports_signal(signal.SIGHUP):
-    print("SIGHUP is supported")
-else:
-    print("SIGHUP not supported - will use HTTP fallback")
+async def main(manager):
+    stop_event = asyncio.Event()
+    bridge = AsyncioSignalBridge(manager)
 
-# Get signal metadata
-metadata = get_signal_metadata("SIGHUP")
-print(f"Description: {metadata['description']}")
+    async def cleanup(sig_id: str) -> None:
+        try:
+            await asyncio.sleep(0.1)
+        finally:
+            stop_event.set()
+
+    bridge.on_shutdown(cleanup)
+    await stop_event.wait()
+
+manager = fulmen_default_manager()
+with manager:
+    asyncio.run(main(manager))
 ```
 
-### Windows HTTP Fallbacks
-
-For signals not supported on Windows, PyFulmen provides HTTP endpoint fallbacks:
+### Admin Signal HTTP Endpoint & Windows Fallbacks
 
 ```python
-from pyfulmen.signals import get_http_helper, build_signal_request
+from pyfulmen.signals import (
+    AdminSignalEndpoint,
+    SignalRequest,
+    build_windows_fallback_docs,
+    create_bearer_token_auth,
+)
 
-helper = get_http_helper()
-request = build_signal_request("SIGHUP")
-curl_cmd = helper.format_curl_command(request)
-print(f"Windows fallback: {curl_cmd}")
+endpoint = AdminSignalEndpoint(
+    dispatch=lambda sig_id, meta: print(f"Dispatch {sig_id} ({meta.correlation_id})"),
+    auth=create_bearer_token_auth("your-secret-token"),
+)
+resp = endpoint.handle(SignalRequest(signal="SIGHUP"), req={"Authorization": "Bearer your-secret-token"})
+print(build_windows_fallback_docs())
 ```
 
 ### CLI Commands
 
 ```bash
-# Show signals module information
+# Requires `pyfulmen[signals]` extra
 pyfulmen signals info
 
 # List available signals with platform support

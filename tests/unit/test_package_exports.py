@@ -1,5 +1,8 @@
 """Tests for the top-level pyfulmen package export surface."""
 
+import subprocess
+import sys
+
 import pyfulmen
 
 EXPECTED_SUBMODULES = [
@@ -15,7 +18,6 @@ EXPECTED_SUBMODULES = [
     "logging",
     "pathfinder",
     "schema",
-    "signals",
     "similarity",
     "telemetry",
     "version",
@@ -35,6 +37,19 @@ class TestTopLevelExports:
     def test_all_entries_resolve(self):
         for name in pyfulmen.__all__:
             assert hasattr(pyfulmen, name), f"pyfulmen.{name} not importable"
+
+    def test_signals_omitted_from_all_but_resolves_lazily(self):
+        """signals is optional (pyfulmen[signals]) so excluded from __all__, but resolves via __getattr__."""
+        code = (
+            "import sys, pyfulmen\n"
+            "assert 'signals' not in pyfulmen.__all__\n"
+            "assert 'pyfulmen.signals' not in sys.modules\n"
+            "assert hasattr(pyfulmen, 'signals')\n"
+            "assert hasattr(pyfulmen.signals, 'SignalManager')\n"
+            "print('LAZY_RESOLVE_OK')\n"
+        )
+        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+        assert "LAZY_RESOLVE_OK" in proc.stdout
 
     def test_version_exported(self):
         assert "__version__" in pyfulmen.__all__
