@@ -3,13 +3,21 @@
 ``sysprims.SignalManager`` owns ``signal.signal`` registration on the main
 thread and runs user callbacks on its dedicated callback thread (never inside
 the raw OS signal handler). This module provides a thin bridge that hands
-manager callbacks to an ``asyncio`` event loop via ``call_soon_threadsafe``
-without registering competing ``loop.add_signal_handler`` handlers.
+manager callbacks to an ``asyncio`` event loop without registering competing
+``loop.add_signal_handler`` handlers.
+
+Startup ordering with ``asyncio.run()``:
+    ``asyncio.run()`` installs its own ``SIGINT`` handler before entering the
+    coroutine, so calling ``manager.start()`` inside ``asyncio.run()`` raises
+    ``SignalManagerError("foreign_handler", ...)``. Always call
+    ``manager.start()`` on the main thread *before* ``asyncio.run(main())``,
+    then construct ``AsyncioSignalBridge(manager)`` inside ``main()``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import inspect
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -30,7 +38,7 @@ def _schedule_on_loop(
     fn: Callable[..., Any],
     *args: Any,
 ) -> None:
-    """Schedule a sync or async callback onto ``loop`` from any thread."""
+    """Schedule a fire-and-forget sync or async callback onto ``loop`` from any thread."""
     if loop.is_closed():
         return
 
@@ -59,11 +67,61 @@ def _schedule_on_loop(
         return
 
 
+def _run_blocking_on_loop(
+    loop: asyncio.AbstractEventLoop,
+    fn: Callable[..., Any],
+    *args: Any,
+) -> None:
+    """Run a sync or async shutdown hook on ``loop`` and block until completion.
+
+    Blocking sysprims' callback thread preserves ``SignalManager`` shutdown
+    grace deadlines and double-tap force-exit semantics: ``shutdown_complete``
+    is not emitted until the hook finishes (or raises, in which case the
+    exception propagates to sysprims so ``shutdown_hook_failed`` is emitted).
+    """
+    if loop.is_closed():
+        return
+
+    async def _execute() -> None:
+        if inspect.iscoroutinefunction(fn):
+            await fn(*args)
+        else:
+            result = fn(*args)
+            if inspect.isawaitable(result):
+                await result
+
+    try:
+        future = asyncio.run_coroutine_threadsafe(_execute(), loop)
+    except RuntimeError:
+        # Loop is not running or closed concurrently.
+        return
+
+    try:
+        future.result()
+    except (concurrent.futures.CancelledError, RuntimeError):
+        # Event loop shut down / cancelled tasks while waiting.
+        if loop.is_closed():
+            return
+        raise
+
+
 class AsyncioSignalBridge:
-    """Thin ``call_soon_threadsafe`` bridge from ``SignalManager`` to an ``asyncio`` loop.
+    """Thin bridge from ``SignalManager`` to an ``asyncio`` event loop.
 
     Never calls ``signal.signal`` or ``loop.add_signal_handler``; ``SignalManager``
     remains the sole owner of OS signal dispositions.
+
+    - ``on()`` and ``on_reload()`` schedule callbacks onto the loop via
+      ``call_soon_threadsafe``.
+    - ``on_shutdown()`` blocks sysprims' callback thread until the shutdown hook
+      finishes on the event loop so grace deadlines and double-tap force-exit
+      remain active while async cleanup runs.
+
+    Note:
+        ``asyncio.run()`` installs a ``SIGINT`` handler before entering the
+        coroutine. Call ``manager.start()`` on the main thread *before*
+        ``asyncio.run(main())``, and construct ``AsyncioSignalBridge(manager)``
+        inside ``main()``.
     """
 
     def __init__(
@@ -94,10 +152,14 @@ class AsyncioSignalBridge:
         self._manager.on(signal_id, _bridge)
 
     def on_shutdown(self, callback: AsyncOrSyncSignalCallback) -> None:
-        """Register a shutdown hook dispatched onto the event loop."""
+        """Register a shutdown hook executed on the event loop until completion.
+
+        Blocks sysprims' callback thread until ``callback`` completes so
+        grace-period timers and SIGINT double-tap force-exit remain enforced.
+        """
 
         def _bridge(sig_id: str) -> None:
-            _schedule_on_loop(self._loop, self._pending_tasks, callback, sig_id)
+            _run_blocking_on_loop(self._loop, callback, sig_id)
 
         self._manager.on_shutdown(_bridge)
 

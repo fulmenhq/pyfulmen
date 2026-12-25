@@ -31,7 +31,6 @@ __all__ = [
     "logging",
     "pathfinder",
     "schema",
-    "signals",
     "similarity",
     "telemetry",
     "version",

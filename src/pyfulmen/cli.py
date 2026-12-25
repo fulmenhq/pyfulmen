@@ -163,7 +163,16 @@ def _normalized_platform_key() -> str:
         return "darwin"
     if plat.startswith("freebsd"):
         return "freebsd"
-    return "linux"
+    if plat.startswith("linux"):
+        return "linux"
+    return plat
+
+
+def _is_signal_supported_on_platform(sig_info: dict[str, Any], platform_key: str) -> bool:
+    if not sig_info.get("catchable", False):
+        return False
+    support = sig_info.get("platform_support", {})
+    return support.get(platform_key) in ("native", "mapped")
 
 
 def cmd_signals_list(args: Any) -> int:
@@ -186,13 +195,13 @@ def cmd_signals_list(args: Any) -> int:
                         "signal": sig_name,
                         "description": sig_info.get("description", ""),
                         "platforms": {
-                            "linux": support.get("linux") == "native",
-                            "darwin": support.get("darwin") == "native",
-                            "windows": support.get("windows") == "native",
+                            "linux": _is_signal_supported_on_platform(sig_info, "linux"),
+                            "darwin": _is_signal_supported_on_platform(sig_info, "darwin"),
+                            "windows": _is_signal_supported_on_platform(sig_info, "windows"),
                         },
                     }
                 else:
-                    is_supported = support.get(current_platform) == "native"
+                    is_supported = _is_signal_supported_on_platform(sig_info, current_platform)
                     support_info = {
                         "signal": sig_name,
                         "description": sig_info.get("description", ""),
@@ -211,10 +220,9 @@ def cmd_signals_list(args: Any) -> int:
                 print("-" * 70)
                 for sig_info in catalog_signals:
                     sig_name = sig_info["name"]
-                    support = sig_info.get("platform_support", {})
-                    linux_mark = "✅" if support.get("linux") == "native" else "❌"
-                    darwin_mark = "✅" if support.get("darwin") == "native" else "❌"
-                    windows_mark = "✅" if support.get("windows") == "native" else "❌"
+                    linux_mark = "✅" if _is_signal_supported_on_platform(sig_info, "linux") else "❌"
+                    darwin_mark = "✅" if _is_signal_supported_on_platform(sig_info, "darwin") else "❌"
+                    windows_mark = "✅" if _is_signal_supported_on_platform(sig_info, "windows") else "❌"
 
                     description = str(sig_info.get("description", ""))[:40]
                     if len(description) == 40:
@@ -228,8 +236,7 @@ def cmd_signals_list(args: Any) -> int:
                 print("-" * 50)
                 for sig_info in catalog_signals:
                     sig_name = sig_info["name"]
-                    support = sig_info.get("platform_support", {})
-                    supported = support.get(current_platform) == "native"
+                    supported = _is_signal_supported_on_platform(sig_info, current_platform)
                     support_mark = "✅" if supported else "❌"
                     description = str(sig_info.get("description", ""))[:30]
                     if len(description) == 30:

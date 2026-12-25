@@ -14,13 +14,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking Changes
 
 - **`pyfulmen.signals` delegated to `sysprims` behind optional `pyfulmen[signals]` extra**:
-  - Install with `pip install 'pyfulmen[signals]'` (or `pyfulmen[full]`) to use `pyfulmen.signals`. Bare `pip install pyfulmen` never imports `sysprims`; importing `pyfulmen.signals` without the extra raises `ImportError` naming `pyfulmen[signals]`.
-  - Replaced legacy bespoke registry/platform/reload/HTTP helper APIs (`handle`, `on_shutdown`, `on_reload`, `on_force_quit`, `get_registry`, `supports_signal`, `get_signal_metadata`, `SignalEndpointHelper`, `ConfigReloader`) with direct re-exports of `sysprims` (`SignalManager`, `SignalManagerPolicy`, `SignalManagerReducer`, `DoubleTap`, `GraceMs`, `Readiness`, `SignalManagerError`, catalog lookups, and signal constants) plus Fulmen adapters:
-    - `fulmen_default_policy()` / `fulmen_default_manager()` (`FULMEN_DEFAULT_INT_GRACE_MS = 5000`, `FULMEN_DEFAULT_TERM_GRACE_MS = 30000`, catalog SIGINT double-tap, and `os._exit` process exit adapter)
-    - `match_signal_names()` with `MAX_SIGNAL_GLOB_PATTERN = 64` input cap
-    - `AsyncioSignalBridge` (`call_soon_threadsafe` adapter; no `loop.add_signal_handler` calls)
-    - `AdminSignalEndpoint` / `create_signal_endpoint()` / `create_bearer_token_auth()` (explicit `dispatch` callback shape)
-  - **Migration note (force-exit behavior):** Bare `SignalManager()` uses `sysprims` opt-in defaults (no grace deadlines, no double-tap, and no exit adapter). To reproduce Fulmen's default force-exit semantics, use `fulmen_default_manager()` (or pass `fulmen_default_policy()` and call `manager.set_exit_adapter(os._exit)`).
+  - Install with `pip install 'pyfulmen[signals]'` (or `pyfulmen[full]`) to use `pyfulmen.signals`. Bare `pip install pyfulmen` never imports `sysprims` (and `signals` is omitted from `pyfulmen.__all__` so `from pyfulmen import *` succeeds without the extra); importing `pyfulmen.signals` without the extra raises `ImportError` naming `pyfulmen[signals]`.
+  - **Lifecycle & semantics:**
+    - OS signal handlers attach only on `manager.start()` / `with manager:` on Python's main thread, with at most one active `SignalManager` per process.
+    - Bare `SignalManager()` uses `sysprims` opt-in defaults (no grace deadlines, no double-tap, no exit adapter). Use `fulmen_default_manager()` (or `fulmen_default_policy()` + `set_exit_adapter(os._exit)`) to enable Fulmen defaults (5s INT grace, 30s TERM grace, catalog SIGINT double-tap, `os._exit` adapter).
+    - Shutdown hooks are cut off at 5s (`SIGINT`) and 30s (`SIGTERM`) under `fulmen_default_manager()`; `os._exit` skips `atexit` handlers, `finally` blocks, and buffered output.
+    - `SIGHUP` does nothing unless a reload hook is registered (`manager.on_reload(...)`).
+    - With `asyncio.run()`, call `manager.start()` on the main thread **before** `asyncio.run(main())` (since `asyncio.run()` installs its own `SIGINT` handler), then construct `AsyncioSignalBridge(manager)` inside `main()`.
+    - `pyfulmen signals` CLI subcommands now require `pyfulmen[signals]`, and `pyfulmen signals list --format json` replaces the `fallback` field with `platform_support`.
+  - **Old-to-new API mapping:**
+    - `handle`, `on_shutdown`, `on_reload`, `on_force_quit`, `get_registry`, `clear_all_handlers` → `SignalManager` / `fulmen_default_manager()` (`manager.on`, `manager.on_shutdown`, `manager.on_reload`, `manager.close`)
+    - `supports_signal`, `get_signal_metadata`, `list_all_signals`, `get_signals_version` → `resolve_signal`, `list_catalog_signals`, `catalog_source`, `match_signal_names` (`MAX_SIGNAL_GLOB_PATTERN = 64`)
+    - `SignalEndpointHelper`, `build_signal_request`, `get_http_helper` → `AdminSignalEndpoint`, `create_signal_endpoint`, `create_bearer_token_auth`, `SignalRequest`
+    - `is_asyncio_available`, `get_running_loop`, `register_with_asyncio_if_available`, `wrap_async_handler`, `create_async_safe_handler`, `reset_asyncio_detection` → `AsyncioSignalBridge`, `bind_asyncio_signal`, `bind_asyncio_shutdown`, `bind_asyncio_reload`
+    - `ConfigReloader`, `get_config_reloader`, `register_shutdown_callback`, `reload_config` → removed, no replacement (register reload/shutdown hooks on `SignalManager`)
+  - **Migration snippet (sync):**
+    ```python
+    # Before:
+    # from pyfulmen.signals import on_shutdown
+    # on_shutdown(cleanup)
+
+    # After (reproduces Fulmen force-exit defaults):
+    from pyfulmen.signals import fulmen_default_manager
+
+    manager = fulmen_default_manager()
+    manager.on_shutdown(lambda sig_id: cleanup())
+    with manager:
+        manager.wait()
+    ```
+  - **Migration snippet (asyncio):**
+    ```python
+    import asyncio
+    from pyfulmen.signals import AsyncioSignalBridge, fulmen_default_manager
+
+    async def main(manager):
+        bridge = AsyncioSignalBridge(manager)
+        bridge.on_shutdown(async_cleanup)
+        await run_server()
+
+    manager = fulmen_default_manager()
+    with manager:
+        asyncio.run(main(manager))
+    ```
 
 ### Changed
 

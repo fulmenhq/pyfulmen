@@ -33,24 +33,31 @@ def test_signals_catalog_parity_with_crucible_yaml() -> None:
     assert set(sysprims_signals.keys()) == set(crucible_signals.keys())
     assert len(sysprims_signals) == 9
 
+    platform_checks = 0
     for sig_id, cru_entry in crucible_signals.items():
         sp_entry = sysprims_signals[sig_id]
         assert sp_entry["name"] == cru_entry["name"]
-        # Verify Unix signal numbers match across linux, darwin, freebsd
-        cru_nums = cru_entry.get("unix_numbers") or cru_entry.get("numbers") or {}
+
+        base_num = int(cru_entry["unix_number"])
+        overrides = cru_entry.get("platform_overrides") or {}
         sp_nums = sp_entry.get("numbers", {})
+
         for plat in ("linux", "darwin", "freebsd"):
-            if plat in cru_nums:
-                assert sp_nums[plat] == cru_nums[plat], f"Mismatch for {sig_id} on {plat}"
-                assert shell_signal_exit_code(sig_id, plat) == 128 + cru_nums[plat]
+            expected_num = int(overrides.get(plat, base_num))
+            assert sp_nums[plat] == expected_num, f"Mismatch for {sig_id} on {plat}"
+            assert shell_signal_exit_code(sig_id, plat) == 128 + expected_num
+            platform_checks += 1
+
+    assert platform_checks == 27  # 9 signals x 3 Unix platforms
 
 
 def test_exit_codes_parity_with_pyfulmen_foundry() -> None:
-    """All 58 ExitCode values in pyfulmen.foundry.exit_codes resolve in sysprims."""
+    """All 58 ExitCode values in pyfulmen.foundry resolve with matching names in sysprims."""
     all_codes = list(ExitCode)
     assert len(all_codes) >= 58
 
     for code in all_codes:
         info = exit_code_info(int(code))
         assert info["code"] == int(code)
-        assert isinstance(info["name"], str) and info["name"]
+        known_names = {str(info["name"]), *(str(a) for a in info.get("aliases", []))}
+        assert code.name in known_names, f"{code.name} ({int(code)}) not in {known_names}"

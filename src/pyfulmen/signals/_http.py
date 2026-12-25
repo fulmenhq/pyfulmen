@@ -6,7 +6,7 @@ Framework-agnostic scaffold for ``POST /admin/signal`` mirroring the
 - Applications supply authentication, optional rate limiting, and an explicit
   ``dispatch`` callback.
 - This helper handles input validation, catalog signal resolution via
-  ``sysprims``, correlation ID generation/validation, control-character
+  ``sysprims``, correlation ID generation/validation, Unicode control-character
   sanitization, and structured audit logging.
 - Never calls ``signal.signal`` or ``os.kill``.
 """
@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging as stdlib_logging
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -32,13 +34,19 @@ MAX_REASON_LENGTH: int = 512
 
 DEFAULT_ALLOWED_SIGNAL_IDS: tuple[str, ...] = ("hup", "term", "int", "quit", "usr1", "usr2")
 
+_CONTROL_CATEGORIES: frozenset[str] = frozenset({"Cc", "Zl", "Zp"})
+
+
+def _is_control_char(ch: str) -> bool:
+    return unicodedata.category(ch) in _CONTROL_CATEGORIES
+
 
 def _has_control_chars(value: str) -> bool:
-    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+    return any(_is_control_char(ch) for ch in value)
 
 
 def _sanitize_log_field(value: str, max_len: int) -> str:
-    cleaned = "".join(" " if (ord(ch) < 0x20 or ord(ch) == 0x7F) else ch for ch in value).strip()
+    cleaned = "".join(" " if _is_control_char(ch) else ch for ch in value).strip()
     return cleaned[:max_len]
 
 
@@ -111,11 +119,12 @@ SignalDispatcher = Callable[[str, SignalDispatchMetadata], None]
 def create_bearer_token_auth(expected_token: str, *, identity: str = "bearer") -> AuthHook:
     """Create a constant-time bearer token authentication hook.
 
-    Accepts a header mapping (case-insensitive ``Authorization`` header) or an
-    object with a ``headers`` mapping attribute.
+    Accepts a header mapping (case-insensitive ``Authorization`` header and
+    case-insensitive ``Bearer`` scheme) or an object with a ``headers`` mapping
+    attribute.
     """
-    if not isinstance(expected_token, str) or not expected_token:
-        raise ValueError("expected_token must be a non-empty string")
+    if not isinstance(expected_token, str) or not expected_token.strip():
+        raise ValueError("expected_token must be a non-empty, non-whitespace string")
     expected_bytes = expected_token.encode("utf-8")
 
     def _auth(req: Any) -> AuthResult:
@@ -134,10 +143,10 @@ def create_bearer_token_auth(expected_token: str, *, identity: str = "bearer") -
                 raw_auth = value
                 break
 
-        if not raw_auth or not raw_auth.startswith("Bearer "):
+        if not raw_auth or len(raw_auth) <= 7 or raw_auth[:7].lower() != "bearer ":
             return AuthResult(authenticated=False, reason="missing bearer token")
 
-        provided = raw_auth[len("Bearer ") :].encode("utf-8")
+        provided = raw_auth[7:].encode("utf-8")
         if not hmac.compare_digest(provided, expected_bytes):
             return AuthResult(authenticated=False, reason="invalid bearer token")
 
@@ -192,27 +201,51 @@ class AdminSignalEndpoint:
         return self._allowed_names
 
     def _audit(self, level: str, message: str, context: dict[str, Any]) -> None:
+        """Emit a structured audit log to either a pyfulmen Logger or stdlib logging.Logger."""
         if self._logger is None:
             return
-        log_fn = getattr(self._logger, level, None)
-        if callable(log_fn):
-            try:
-                log_fn(message, context=context)
-            except TypeError:
-                log_fn(message)
+
+        if isinstance(self._logger, stdlib_logging.Logger):
+            method_name = "warning" if level in ("warn", "warning") else level
+            log_fn = getattr(self._logger, method_name, None)
+            if callable(log_fn):
+                fields = " ".join(f"{k}={v}" for k, v in context.items() if v is not None)
+                formatted = f"{message} ({fields})" if fields else message
+                log_fn(formatted, extra={"audit_context": context})
+            return
+
+        # Support pyfulmen.logging.Logger (uses .warn, .info, .error with context=...)
+        # as well as custom loggers implementing .warning / .info / .error.
+        candidates = ("warn", "warning") if level in ("warn", "warning") else (level,)
+        log_fn = None
+        for name in candidates:
+            fn = getattr(self._logger, name, None)
+            if callable(fn):
+                log_fn = fn
+                break
+
+        if log_fn is None:
+            return
+
+        try:
+            log_fn(message, context=context)
+        except TypeError:
+            fields = " ".join(f"{k}={v}" for k, v in context.items() if v is not None)
+            formatted = f"{message} ({fields})" if fields else message
+            log_fn(formatted)
 
     def handle(
         self,
         payload: SignalRequest | Mapping[str, Any],
         req: Any = None,
     ) -> SignalResponse | SignalErrorResponse:
-        """Authenticate, validate, rate-limit, audit, and dispatch a signal request."""
+        """Authenticate, validate, rate-limit, dispatch, and audit a signal request."""
         auth_result = self._auth(req)
-        if not auth_result.authenticated:
+        if auth_result.authenticated is not True:
             self._audit(
-                "warning",
+                "warn",
                 "Admin signal request rejected: unauthorized",
-                {"reason": _sanitize_log_field(auth_result.reason or "unauthorized", 128)},
+                {"reason": _sanitize_log_field(str(auth_result.reason or "unauthorized"), 128)},
             )
             return SignalErrorResponse(
                 status="error",
@@ -220,6 +253,9 @@ class AdminSignalEndpoint:
                 message=auth_result.reason or "Authentication required",
                 status_code=401,
             )
+
+        identity = auth_result.identity or "authenticated"
+        safe_identity = _sanitize_log_field(identity, 128)
 
         if isinstance(payload, SignalRequest):
             raw_signal: Any = payload.signal
@@ -230,6 +266,11 @@ class AdminSignalEndpoint:
             raw_reason = payload.get("reason")
             raw_corr = payload.get("correlation_id")
         else:
+            self._audit(
+                "warn",
+                "Admin signal request rejected: invalid_request",
+                {"identity": safe_identity, "error": "invalid_request"},
+            )
             return SignalErrorResponse(
                 status="error",
                 error="invalid_request",
@@ -238,6 +279,11 @@ class AdminSignalEndpoint:
             )
 
         if not isinstance(raw_signal, str) or not raw_signal.strip() or _has_control_chars(raw_signal):
+            self._audit(
+                "warn",
+                "Admin signal request rejected: invalid_signal",
+                {"identity": safe_identity, "error": "invalid_signal"},
+            )
             return SignalErrorResponse(
                 status="error",
                 error="invalid_signal",
@@ -254,6 +300,11 @@ class AdminSignalEndpoint:
             or len(raw_corr) > MAX_CORRELATION_ID_LENGTH
             or _has_control_chars(raw_corr)
         ):
+            self._audit(
+                "warn",
+                "Admin signal request rejected: invalid_correlation_id",
+                {"identity": safe_identity, "error": "invalid_correlation_id"},
+            )
             return SignalErrorResponse(
                 status="error",
                 error="invalid_correlation_id",
@@ -266,6 +317,15 @@ class AdminSignalEndpoint:
         reason: str | None = None
         if raw_reason is not None:
             if not isinstance(raw_reason, str) or len(raw_reason) > MAX_REASON_LENGTH or _has_control_chars(raw_reason):
+                self._audit(
+                    "warn",
+                    "Admin signal request rejected: invalid_reason",
+                    {
+                        "identity": safe_identity,
+                        "correlation_id": correlation_id,
+                        "error": "invalid_reason",
+                    },
+                )
                 return SignalErrorResponse(
                     status="error",
                     error="invalid_reason",
@@ -277,6 +337,16 @@ class AdminSignalEndpoint:
         try:
             resolved = resolve_signal(raw_signal.strip())
         except CatalogError:
+            self._audit(
+                "warn",
+                "Admin signal request rejected: unknown signal",
+                {
+                    "identity": safe_identity,
+                    "correlation_id": correlation_id,
+                    "signal": _sanitize_log_field(raw_signal, 64),
+                    "error": "invalid_signal",
+                },
+            )
             return SignalErrorResponse(
                 status="error",
                 error="invalid_signal",
@@ -289,6 +359,17 @@ class AdminSignalEndpoint:
         sig_name = str(resolved["name"])
 
         if sig_id not in self._allowed_ids:
+            self._audit(
+                "warn",
+                "Admin signal request rejected: signal_not_allowed",
+                {
+                    "identity": safe_identity,
+                    "correlation_id": correlation_id,
+                    "signal": sig_name,
+                    "signal_id": sig_id,
+                    "error": "signal_not_allowed",
+                },
+            )
             return SignalErrorResponse(
                 status="error",
                 error="signal_not_allowed",
@@ -297,18 +378,18 @@ class AdminSignalEndpoint:
                 valid_signals=self._allowed_names,
             )
 
-        identity = auth_result.identity or "authenticated"
         if self._rate_limit is not None:
             rl = self._rate_limit(identity, sig_id)
-            if not rl.allowed:
+            if rl.allowed is not True:
                 self._audit(
-                    "warning",
+                    "warn",
                     "Admin signal request rate-limited",
                     {
                         "signal": sig_name,
                         "signal_id": sig_id,
-                        "identity": _sanitize_log_field(identity, 128),
+                        "identity": safe_identity,
                         "correlation_id": correlation_id,
+                        "error": "rate_limited",
                     },
                 )
                 return SignalErrorResponse(
@@ -326,19 +407,30 @@ class AdminSignalEndpoint:
             reason=reason,
         )
 
-        self._audit(
-            "info",
-            "Admin signal dispatched",
-            {
-                "signal": sig_name,
-                "signal_id": sig_id,
-                "identity": _sanitize_log_field(identity, 128),
-                "correlation_id": correlation_id,
-                "reason": _sanitize_log_field(reason, MAX_REASON_LENGTH) if reason else None,
-            },
-        )
+        audit_ctx = {
+            "signal": sig_name,
+            "signal_id": sig_id,
+            "identity": safe_identity,
+            "correlation_id": correlation_id,
+            "reason": _sanitize_log_field(reason, MAX_REASON_LENGTH) if reason else None,
+        }
 
-        self._dispatch(sig_id, metadata)
+        try:
+            self._dispatch(sig_id, metadata)
+        except Exception as exc:
+            self._audit(
+                "error",
+                "Admin signal dispatch failed",
+                {**audit_ctx, "error": "dispatch_failed", "exception_type": type(exc).__name__},
+            )
+            return SignalErrorResponse(
+                status="error",
+                error="dispatch_failed",
+                message="Signal dispatch failed",
+                status_code=500,
+            )
+
+        self._audit("info", "Admin signal dispatched", audit_ctx)
 
         return SignalResponse(
             status="accepted",
@@ -369,11 +461,21 @@ def create_signal_endpoint(
 
 
 def get_windows_fallback_signals() -> list[str]:
-    """Return catalog signal names that are unsupported natively on Windows."""
+    """Return HTTP-triggerable catalog signals unsupported natively on Windows.
+
+    Excludes uncatchable signals (``SIGKILL``) and signals whose catalog
+    Windows fallbacks are non-HTTP (``SIGPIPE`` exception handling,
+    ``SIGALRM`` timer API).
+    """
+    http_fallback_ids = frozenset(DEFAULT_ALLOWED_SIGNAL_IDS)
     result: list[str] = []
     for entry in list_catalog_signals():
         platform_support = entry.get("platform_support", {})
-        if platform_support.get("windows") == "unsupported" and entry.get("catchable", False):
+        if (
+            str(entry.get("id", "")) in http_fallback_ids
+            and platform_support.get("windows") == "unsupported"
+            and entry.get("catchable", False)
+        ):
             result.append(str(entry["name"]))
     return result
 

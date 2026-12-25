@@ -8,6 +8,10 @@ asyncio and HTTP admin endpoint adapters on top.
 Importing ``pyfulmen`` never imports ``sysprims``; ``pyfulmen.signals`` loads
 ``sysprims`` lazily and raises an ``ImportError`` naming ``pyfulmen[signals]``
 when the extra is not installed.
+
+With ``asyncio.run()``, call ``manager.start()`` on the main thread *before*
+``asyncio.run(main())`` (since ``asyncio.run()`` installs its own ``SIGINT``
+handler), then construct ``AsyncioSignalBridge(manager)`` inside ``main()``.
 """
 
 from __future__ import annotations

@@ -47,6 +47,22 @@ class TestLazyImportAndMissingExtra:
         )
         assert "LAZY_OK" in proc.stdout
 
+    def test_star_import_pyfulmen_does_not_import_sysprims(self) -> None:
+        code = (
+            "import sys\n"
+            "from pyfulmen import *  # noqa: F403\n"
+            "assert 'sysprims' not in sys.modules, 'star import eagerly imported sysprims'\n"
+            "assert 'pyfulmen.signals' not in sys.modules, 'star import eagerly imported pyfulmen.signals'\n"
+            "print('STAR_IMPORT_OK')\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "STAR_IMPORT_OK" in proc.stdout
+
     def test_require_sysprims_missing_extra_raises_clear_import_error(self) -> None:
         real_import = builtins.__import__
 
@@ -136,8 +152,22 @@ class TestModuleInfoAndCLI:
         assert rc == 0
         payload = json.loads(capsys.readouterr().out)
         assert len(payload) == 9
-        names = {item["signal"] for item in payload}
-        assert {"SIGTERM", "SIGINT", "SIGHUP"} <= names
+        by_name = {item["signal"]: item for item in payload}
+        assert by_name["SIGTERM"]["platforms"]["windows"] is True
+        assert by_name["SIGINT"]["platforms"]["windows"] is True
+        assert by_name["SIGKILL"]["platforms"]["linux"] is False
+        assert by_name["SIGKILL"]["platforms"]["darwin"] is False
+        assert by_name["SIGKILL"]["platforms"]["windows"] is False
+
+    def test_cli_signals_list_unknown_platform_does_not_default_to_linux(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with patch.object(sys, "platform", "openbsd7"):
+            rc = cli_main(["signals", "list", "--format", "json"])
+        assert rc == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert all(item["supported"] is False for item in payload)
+        assert all(item["platform_support"] == "unsupported" for item in payload)
 
     def test_cli_signals_windows_fallback_json(self, capsys: pytest.CaptureFixture[str]) -> None:
         rc = cli_main(["signals", "windows-fallback", "--format", "json"])
