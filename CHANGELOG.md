@@ -9,8 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > **Note**: Versions 0.2.0–0.2.2 below were version bumps committed to the
 > repository but never released — no git tags, no PyPI publication. They are
-> recorded for history; the first published 0.2.x release will ship this work
-> together.
+> recorded for history; `v0.3.0` will ship this work together.
+
+### Changed
+
+- Refreshed runtime and development dependencies in `uv.lock` (respecting 7-day cooling policy)
+- Updated `GONEAT_VERSION` pin to `v0.6.12` in `Makefile`
+- Expanded CI test matrix to include Python 3.14 and `windows-latest`
 
 ## [0.2.2] - 2026-02-20 (never released)
 

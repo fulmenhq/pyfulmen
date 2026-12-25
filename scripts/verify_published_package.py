@@ -3,13 +3,13 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import argparse
 import importlib
 import json
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 DEFAULT_IMPORTS = [
     "pyfulmen",
@@ -67,9 +67,7 @@ def _import_modules(target: Path) -> dict[str, str]:
     return results
 
 
-def verify(
-    package: str, version: str, index_url: str, extra_index_url: str | None
-) -> int:
+def verify(package: str, version: str, index_url: str, extra_index_url: str | None) -> int:
     with tempfile.TemporaryDirectory(prefix="pyfulmen-published-") as tmp:
         target = Path(tmp)
         _install(package, version, index_url, extra_index_url, target)
@@ -107,20 +105,12 @@ def verify(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", default="pyfulmen", help="Package name to verify")
-    parser.add_argument(
-        "--version", default=None, help="Version to install (defaults to VERSION file)"
-    )
-    parser.add_argument(
-        "--index-url", default="https://pypi.org/simple", help="Registry index URL"
-    )
-    parser.add_argument(
-        "--extra-index-url", default=None, help="Optional secondary index URL"
-    )
+    parser.add_argument("--version", default=None, help="Version to install (defaults to VERSION file)")
+    parser.add_argument("--index-url", default="https://pypi.org/simple", help="Registry index URL")
+    parser.add_argument("--extra-index-url", default=None, help="Optional secondary index URL")
     args = parser.parse_args()
     version = args.version or _read_version()
-    raise SystemExit(
-        verify(args.package, version, args.index_url, args.extra_index_url)
-    )
+    raise SystemExit(verify(args.package, version, args.index_url, args.extra_index_url))
 
 
 if __name__ == "__main__":

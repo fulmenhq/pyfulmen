@@ -8,12 +8,12 @@ README, LICENSE) so we catch packaging regressions before publishing.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
 import argparse
 import json
 import tarfile
 import zipfile
+from dataclasses import dataclass
+from pathlib import Path
 
 DIST_DIR = Path("dist")
 REQUIRED_FILES = ["pyfulmen/__init__.py", "pyfulmen/py.typed"]
@@ -33,9 +33,7 @@ class ArtifactReport:
 
 def _ensure_dist_dir() -> None:
     if not DIST_DIR.exists():
-        raise SystemExit(
-            "❌ dist/ directory not found. Run 'make release-build' first."
-        )
+        raise SystemExit("❌ dist/ directory not found. Run 'make release-build' first.")
 
 
 def _find_artifacts(suffix: str) -> list[Path]:

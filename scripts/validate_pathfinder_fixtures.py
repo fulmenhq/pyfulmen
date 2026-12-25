@@ -15,7 +15,6 @@ import sys
 from pathlib import Path
 
 import yaml
-
 from pyfulmen.fulhash import Algorithm, hash_file
 
 
@@ -23,9 +22,7 @@ def main():
     """Validate all sample files against fixture manifest."""
     # Paths
     repo_root = Path(__file__).parent.parent
-    fixtures_yaml = (
-        repo_root / "tests" / "fixtures" / "pathfinder" / "checksum-fixtures.yaml"
-    )
+    fixtures_yaml = repo_root / "tests" / "fixtures" / "pathfinder" / "checksum-fixtures.yaml"
     sample_files_dir = repo_root / "tests" / "fixtures" / "pathfinder" / "sample-files"
 
     # Load fixture manifest
@@ -82,9 +79,7 @@ def main():
                 print(f"{filename:<25} {algo_enum.value:<10} ✓ PASS")
                 validated += 1
             else:
-                errors.append(
-                    f"{filename} ({algo_enum.value}): expected {expected}, got {actual}"
-                )
+                errors.append(f"{filename} ({algo_enum.value}): expected {expected}, got {actual}")
                 print(f"{filename:<25} {algo_enum.value:<10} ✗ FAIL")
 
     # Summary

@@ -49,19 +49,9 @@ print(box)
 from pyfulmen.ascii import draw_box_with_options, BoxChars, BoxOptions
 
 # Double-line box
-double_chars = BoxChars(
-    top_left="╔",
-    top_right="╗",
-    bottom_left="╚",
-    bottom_right="╝",
-    horizontal="═",
-    vertical="║"
-)
+double_chars = BoxChars(top_left="╔", top_right="╗", bottom_left="╚", bottom_right="╝", horizontal="═", vertical="║")
 
-box = draw_box_with_options(
-    "Custom Style",
-    BoxOptions(min_width=25, chars=double_chars)
-)
+box = draw_box_with_options("Custom Style", BoxOptions(min_width=25, chars=double_chars))
 print(box)
 # ╔═══════════════════════════╗
 # ║ Custom Style              ║
@@ -77,25 +67,13 @@ from pyfulmen.ascii import BoxChars
 single = BoxChars()  # ┌─┐│└┘
 
 # Double-line
-double = BoxChars(
-    top_left="╔", top_right="╗",
-    bottom_left="╚", bottom_right="╝",
-    horizontal="═", vertical="║"
-)
+double = BoxChars(top_left="╔", top_right="╗", bottom_left="╚", bottom_right="╝", horizontal="═", vertical="║")
 
 # Rounded corners
-rounded = BoxChars(
-    top_left="╭", top_right="╮",
-    bottom_left="╰", bottom_right="╯",
-    horizontal="─", vertical="│"
-)
+rounded = BoxChars(top_left="╭", top_right="╮", bottom_left="╰", bottom_right="╯", horizontal="─", vertical="│")
 
 # Bold/heavy
-bold = BoxChars(
-    top_left="┏", top_right="┓",
-    bottom_left="┗", bottom_right="┛",
-    horizontal="━", vertical="┃"
-)
+bold = BoxChars(top_left="┏", top_right="┓", bottom_left="┗", bottom_right="┛", horizontal="━", vertical="┃")
 ```
 
 ## Core Functions
@@ -141,17 +119,9 @@ Draw a box with advanced configuration.
 ```python
 from pyfulmen.ascii import draw_box_with_options, BoxOptions, BoxChars
 
-custom_chars = BoxChars(
-    top_left="╔", top_right="╗",
-    bottom_left="╚", bottom_right="╝",
-    horizontal="═", vertical="║"
-)
+custom_chars = BoxChars(top_left="╔", top_right="╗", bottom_left="╚", bottom_right="╝", horizontal="═", vertical="║")
 
-options = BoxOptions(
-    min_width=40,
-    max_width=80,
-    chars=custom_chars
-)
+options = BoxOptions(min_width=40, max_width=80, chars=custom_chars)
 
 box = draw_box_with_options("Hello", options)
 ```
@@ -171,10 +141,10 @@ Calculate display width accounting for Unicode and terminal overrides.
 ```python
 from pyfulmen.ascii import string_width
 
-width = string_width("Hello")          # 5
-width = string_width("Hello 世界")     # 10 (CJK chars are 2-wide)
-width = string_width("Café")           # 4
-width = string_width("🎉")             # 2 (emoji width varies by terminal)
+width = string_width("Hello")  # 5
+width = string_width("Hello 世界")  # 10 (CJK chars are 2-wide)
+width = string_width("Café")  # 4
+width = string_width("🎉")  # 2 (emoji width varies by terminal)
 ```
 
 **Features:**
@@ -235,11 +205,7 @@ from pyfulmen.ascii import BoxChars
 chars = BoxChars()
 
 # Custom characters
-chars = BoxChars(
-    top_left="*", top_right="*",
-    bottom_left="*", bottom_right="*",
-    horizontal="-", vertical="|"
-)
+chars = BoxChars(top_left="*", top_right="*", bottom_left="*", bottom_right="*", horizontal="-", vertical="|")
 ```
 
 ### BoxOptions
@@ -266,9 +232,7 @@ options = BoxOptions(min_width=40, max_width=80)
 # With custom characters
 options = BoxOptions(
     min_width=30,
-    chars=BoxChars(top_left="╔", top_right="╗",
-                   bottom_left="╚", bottom_right="╝",
-                   horizontal="═", vertical="║")
+    chars=BoxChars(top_left="╔", top_right="╗", bottom_left="╚", bottom_right="╝", horizontal="═", vertical="║"),
 )
 ```
 
@@ -288,9 +252,7 @@ Terminal-specific configuration.
 from pyfulmen.ascii import TerminalConfig
 
 config = TerminalConfig(
-    name="Visual Studio Code",
-    overrides={"┌": 1, "─": 1, "┐": 1},
-    notes="VSCode may render box-drawing as width-2"
+    name="Visual Studio Code", overrides={"┌": 1, "─": 1, "┐": 1}, notes="VSCode may render box-drawing as width-2"
 )
 ```
 
@@ -425,13 +387,7 @@ Replace entire terminal configuration catalog.
 from pyfulmen.ascii import set_terminal_overrides, TerminalOverrides, TerminalConfig
 
 my_config = TerminalOverrides(
-    version="1.0.0",
-    terminals={
-        "myterm": TerminalConfig(
-            name="My Custom Terminal",
-            overrides={"🔧": 2, "─": 1}
-        )
-    }
+    version="1.0.0", terminals={"myterm": TerminalConfig(name="My Custom Terminal", overrides={"🔧": 2, "─": 1})}
 )
 
 set_terminal_overrides(my_config)
@@ -451,10 +407,7 @@ Set configuration for a specific terminal.
 ```python
 from pyfulmen.ascii import set_terminal_config, TerminalConfig
 
-config = TerminalConfig(
-    name="My Terminal",
-    overrides={"─": 1, "│": 1, "🔧": 3}
-)
+config = TerminalConfig(name="My Terminal", overrides={"─": 1, "│": 1, "🔧": 3})
 
 set_terminal_config("myterm", config)
 ```
@@ -479,11 +432,7 @@ reload_terminal_overrides()  # Reset to Layer 1 + Layer 2
 ```python
 from pyfulmen.ascii import draw_box_with_options, BoxChars, BoxOptions
 
-status_chars = BoxChars(
-    top_left="╔", top_right="╗",
-    bottom_left="╚", bottom_right="╝",
-    horizontal="═", vertical="║"
-)
+status_chars = BoxChars(top_left="╔", top_right="╗", bottom_left="╚", bottom_right="╝", horizontal="═", vertical="║")
 
 status = (
     "SYSTEM STATUS\n"
@@ -494,10 +443,7 @@ status = (
     "Queue:       ⚠ 42 messages pending"
 )
 
-box = draw_box_with_options(
-    status,
-    BoxOptions(min_width=40, chars=status_chars)
-)
+box = draw_box_with_options(status, BoxOptions(min_width=40, chars=status_chars))
 print(box)
 ```
 
@@ -506,11 +452,7 @@ print(box)
 ```python
 from pyfulmen.ascii import draw_box_with_options, BoxChars, BoxOptions
 
-error_chars = BoxChars(
-    top_left="┏", top_right="┓",
-    bottom_left="┗", bottom_right="┛",
-    horizontal="━", vertical="┃"
-)
+error_chars = BoxChars(top_left="┏", top_right="┓", bottom_left="┗", bottom_right="┛", horizontal="━", vertical="┃")
 
 error = (
     "❌ ERROR\n"
@@ -523,10 +465,7 @@ error = (
     "Got: key value (missing colon)"
 )
 
-box = draw_box_with_options(
-    error,
-    BoxOptions(min_width=45, chars=error_chars)
-)
+box = draw_box_with_options(error, BoxOptions(min_width=45, chars=error_chars))
 print(box)
 ```
 
@@ -535,11 +474,7 @@ print(box)
 ```python
 from pyfulmen.ascii import max_content_width, draw_box
 
-items = [
-    "Status: OK",
-    "Database: Connected",
-    "API: Running on port 8080"
-]
+items = ["Status: OK", "Database: Connected", "API: Running on port 8080"]
 
 # Find max width for alignment
 max_width = max_content_width(items)
@@ -556,12 +491,7 @@ for item in items:
 from pyfulmen.ascii import draw_box
 
 # International text
-content = (
-    "Welcome / Bienvenue / Willkommen\n"
-    "中文: 欢迎\n"
-    "日本語: ようこそ\n"
-    "한국어: 환영합니다"
-)
+content = "Welcome / Bienvenue / Willkommen\n中文: 欢迎\n日本語: ようこそ\n한국어: 환영합니다"
 
 box = draw_box(content, width=35)
 print(box)
