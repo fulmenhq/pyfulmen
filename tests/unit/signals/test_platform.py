@@ -1,7 +1,10 @@
 """Tests for platform detection and Windows fallback support."""
 
 import signal as stdlib_signal
+import sys
 from unittest.mock import patch
+
+import pytest
 
 from pyfulmen.signals._platform import (
     _get_platform_name,
@@ -47,6 +50,7 @@ class TestPlatformDetection:
 class TestSignalSupport:
     """Test signal support detection."""
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     def test_unix_signal_support(self):
         """Test Unix platforms support all signals."""
         with patch("pyfulmen.signals._platform._get_platform_name", return_value="linux"):
@@ -60,6 +64,7 @@ class TestSignalSupport:
             assert supports_signal(stdlib_signal.SIGUSR1)
             assert supports_signal(stdlib_signal.SIGUSR2)
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     def test_windows_signal_support(self):
         """Test Windows limited signal support."""
         with patch("pyfulmen.signals._platform._get_platform_name", return_value="windows"):
@@ -136,6 +141,7 @@ class TestWindowsFallbacks:
 class TestSignalListing:
     """Test signal listing functions."""
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     def test_list_supported_signals_unix(self):
         """Test listing supported signals on Unix."""
         with patch("pyfulmen.signals._platform._get_platform_name", return_value="linux"):
@@ -147,6 +153,7 @@ class TestSignalListing:
             assert "SIGINT" in supported
             assert "SIGHUP" in supported
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="SIGQUIT constant unavailable on Windows")
     def test_list_supported_signals_windows(self):
         """Test listing supported signals on Windows."""
         with patch("pyfulmen.signals._platform._get_platform_name", return_value="windows"):
@@ -159,6 +166,7 @@ class TestSignalListing:
             assert "SIGQUIT" in supported
             assert "SIGHUP" not in supported
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     def test_list_unsupported_signals_unix(self):
         """Test listing unsupported signals on Unix."""
         with patch("pyfulmen.signals._platform._get_platform_name", return_value="linux"):
@@ -169,6 +177,7 @@ class TestSignalListing:
             assert len(unsupported) == 1
             assert "SIGKILL" in unsupported
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="SIGQUIT constant unavailable on Windows")
     def test_list_unsupported_signals_windows(self):
         """Test listing unsupported signals on Windows."""
         with patch("pyfulmen.signals._platform._get_platform_name", return_value="windows"):
@@ -210,6 +219,7 @@ class TestPlatformInfo:
         assert info["total_signals"] == 9  # 8 original + SIGKILL
         assert len(info["supported_signals"]) + len(info["unsupported_signals"]) == 9
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="SIGQUIT constant unavailable on Windows")
     @patch("pyfulmen.signals._platform._get_platform_name", return_value="windows")
     def test_get_platform_info_windows(self, mock_platform):
         """Test platform info on Windows."""
@@ -219,6 +229,7 @@ class TestPlatformInfo:
         assert len(info["supported_signals"]) == 3
         assert len(info["unsupported_signals"]) == 6  # 5 Unix-only + SIGKILL
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     @patch("pyfulmen.signals._platform._get_platform_name", return_value="linux")
     def test_get_platform_info_linux(self, mock_platform):
         """Test platform info on Linux."""

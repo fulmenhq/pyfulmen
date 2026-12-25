@@ -35,6 +35,11 @@ def _get_platform_name() -> str:
         return "unix"
 
 
+def _available_signals(names: tuple[str, ...]) -> set[signal.Signals]:
+    """Resolve signal names that exist in this Python build's signal module."""
+    return {sig for name in names if (sig := getattr(signal, name, None)) is not None}
+
+
 def supports_signal(sig: signal.Signals) -> bool:
     """Check if a signal is natively supported on the current platform.
 
@@ -58,26 +63,15 @@ def supports_signal(sig: signal.Signals) -> bool:
 
     # Windows has limited signal support
     if platform == "windows":
-        # Only SIGTERM, SIGINT, and SIGQUIT are supported on Windows
-        supported_windows_signals = {
-            signal.SIGTERM,  # Maps to CTRL_CLOSE_EVENT
-            signal.SIGINT,  # Maps to CTRL_C_EVENT
-            signal.SIGQUIT,  # Maps to CTRL_BREAK_EVENT
-        }
+        # Only SIGTERM, SIGINT, and SIGQUIT/SIGBREAK (when available) are supported on Windows
+        supported_windows_signals = _available_signals(("SIGTERM", "SIGINT", "SIGQUIT", "SIGBREAK"))
         return sig in supported_windows_signals
 
     # Unix platforms support all standard signals
     # Note: Some signal numbers vary by platform (e.g., SIGUSR1/SIGUSR2 on macOS/FreeBSD)
-    unix_signals = {
-        signal.SIGTERM,
-        signal.SIGINT,
-        signal.SIGHUP,
-        signal.SIGQUIT,
-        signal.SIGPIPE,
-        signal.SIGALRM,
-        signal.SIGUSR1,
-        signal.SIGUSR2,
-    }
+    unix_signals = _available_signals(
+        ("SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT", "SIGPIPE", "SIGALRM", "SIGUSR1", "SIGUSR2")
+    )
     return sig in unix_signals
 
 
@@ -91,12 +85,8 @@ def get_signal_fallback_behavior(signal_name: str) -> dict[str, str] | None:
         Fallback behavior dict or None if signal is supported.
     """
     # Check if signal is supported on current platform
-    try:
-        sig_obj = getattr(signal, signal_name)
-        if supports_signal(sig_obj):
-            return None
-    except AttributeError:
-        # Signal doesn't exist in this Python build
+    sig_obj = getattr(signal, signal_name, None)
+    if sig_obj is not None and supports_signal(sig_obj):
         return None
 
     # Get fallback behavior from catalog
@@ -180,13 +170,9 @@ def list_unsupported_signals() -> list[str]:
     """
     unsupported = []
     for signal_name in list_all_signals():
-        try:
-            sig_obj = getattr(signal, signal_name)
-            if not supports_signal(sig_obj):
-                unsupported.append(signal_name)
-        except AttributeError:
-            # Signal doesn't exist in this Python build
-            continue
+        sig_obj = getattr(signal, signal_name, None)
+        if sig_obj is None or not supports_signal(sig_obj):
+            unsupported.append(signal_name)
 
     return unsupported
 

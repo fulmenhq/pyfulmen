@@ -52,6 +52,11 @@ class TestNormalizePath:
         """Test paths that normalize to empty."""
         assert normalize_path(".") == "."
 
+    def test_backslash_separators_normalized_to_posix(self):
+        """Archive paths normalize backslashes to POSIX forward slashes."""
+        assert normalize_path("foo\\bar\\baz") == "foo/bar/baz"
+        assert normalize_path("\\etc\\passwd") == "/etc/passwd"
+
 
 class TestValidatePathTraversal:
     """Test path traversal validation."""
@@ -66,6 +71,14 @@ class TestValidatePathTraversal:
         with tempfile.TemporaryDirectory() as tmpdir:
             with pytest.raises(PathTraversalError) as exc_info:
                 validate_path_traversal("/etc/passwd", tmpdir)
+            assert "absolute path" in str(exc_info.value)
+            assert exc_info.value.context["attack_type"] == "absolute_path"
+
+    def test_rooted_backslash_path_rejected(self):
+        """Test rooted backslash paths are rejected as absolute paths on all platforms."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with pytest.raises(PathTraversalError) as exc_info:
+                validate_path_traversal("\\Windows\\System32\\cmd.exe", tmpdir)
             assert "absolute path" in str(exc_info.value)
             assert exc_info.value.context["attack_type"] == "absolute_path"
 
