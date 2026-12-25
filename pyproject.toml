@@ -71,9 +71,12 @@ hashing = [
 telemetry = [
     "prometheus_client>=0.20.0,<0.21",
 ]
+signals = [
+    "sysprims>=0.7.3,<0.8",
+]
 # Full install includes all optional modules
 full = [
-    "pyfulmen[similarity,schema,hashing,telemetry]",
+    "pyfulmen[similarity,schema,hashing,telemetry,signals]",
 ]
 
 [build-system]

@@ -140,13 +140,14 @@ def cmd_signals_info(args: Any) -> int:
 
             print(json.dumps(info, indent=2))
         else:
+            source = info["catalog_source"]
             print("PyFulmen Signals Module Information")
             print("=" * 40)
             print(f"PyFulmen Version: {info['pyfulmen_version']}")
-            print(f"Catalog Version: {info['catalog_version']['version']}")
+            print(f"Catalog Source: {source.get('contract', 'unknown')} ({source.get('ref', 'unknown')})")
             print(f"Platform: {info['platform']}")
             print(f"Python Version: {info['python_version']}")
-            print(f"Description: {info['catalog_version']['description']}")
+            print(f"Description: {info['description']}")
 
         return 0
     except Exception as e:
@@ -154,50 +155,50 @@ def cmd_signals_info(args: Any) -> int:
         return 1
 
 
+def _normalized_platform_key() -> str:
+    plat = sys.platform.lower()
+    if plat.startswith("win"):
+        return "windows"
+    if plat.startswith("darwin"):
+        return "darwin"
+    if plat.startswith("freebsd"):
+        return "freebsd"
+    return "linux"
+
+
 def cmd_signals_list(args: Any) -> int:
     """Handle signals list command."""
     try:
-        import signal
+        from .signals import list_catalog_signals
 
-        from .signals import get_module_info, get_signal_metadata, list_all_signals, supports_signal
-
-        signal_names = list_all_signals()
+        catalog_signals = list_catalog_signals()
+        current_platform = _normalized_platform_key()
 
         if args.format == "json":
             import json
 
             output = []
-
-            for sig_name in signal_names:
-                sig_info = get_signal_metadata(sig_name)
-                if sig_info is None:
-                    continue
-
+            for sig_info in catalog_signals:
+                sig_name = sig_info["name"]
+                support = sig_info.get("platform_support", {})
                 if args.platform == "all":
-                    # Show support for all platforms
-                    platforms = sig_info.get("platforms", {})
-                    support_info = {
+                    support_info: dict[str, Any] = {
                         "signal": sig_name,
                         "description": sig_info.get("description", ""),
                         "platforms": {
-                            "linux": platforms.get("linux", {}).get("supported", False),
-                            "darwin": platforms.get("darwin", {}).get("supported", False),
-                            "windows": platforms.get("windows", {}).get("supported", False),
+                            "linux": support.get("linux") == "native",
+                            "darwin": support.get("darwin") == "native",
+                            "windows": support.get("windows") == "native",
                         },
                     }
                 else:
-                    # Show support for current platform only
-                    current_platform = get_module_info()["platform"]
-                    platform_info = platforms.get(current_platform, {"supported": False})
+                    is_supported = support.get(current_platform) == "native"
                     support_info = {
                         "signal": sig_name,
                         "description": sig_info.get("description", ""),
-                        "supported": platform_info.get("supported", False),
-                        "fallback": platform_info.get("fallback")
-                        if not platform_info.get("supported", False)
-                        else None,
+                        "supported": is_supported,
+                        "platform_support": support.get(current_platform, "unsupported"),
                     }
-
                 output.append(support_info)
 
             print(json.dumps(output, indent=2))
@@ -208,47 +209,29 @@ def cmd_signals_list(args: Any) -> int:
             if args.platform == "all":
                 print("Signal         | Linux | macOS | Windows | Description")
                 print("-" * 70)
-                for sig_name in signal_names:
-                    sig_info = get_signal_metadata(sig_name)
-                    if sig_info is None:
-                        continue
-                    platforms = sig_info.get("platforms", {})
+                for sig_info in catalog_signals:
+                    sig_name = sig_info["name"]
+                    support = sig_info.get("platform_support", {})
+                    linux_mark = "✅" if support.get("linux") == "native" else "❌"
+                    darwin_mark = "✅" if support.get("darwin") == "native" else "❌"
+                    windows_mark = "✅" if support.get("windows") == "native" else "❌"
 
-                    linux_support = platforms.get("linux", {}).get("supported", False)
-                    darwin_support = platforms.get("darwin", {}).get("supported", False)
-                    windows_support = platforms.get("windows", {}).get("supported", False)
-
-                    linux_mark = "✅" if linux_support else "❌"
-                    darwin_mark = "✅" if darwin_support else "❌"
-                    windows_mark = "✅" if windows_support else "❌"
-
-                    description = sig_info.get("description", "")[:40]
+                    description = str(sig_info.get("description", ""))[:40]
                     if len(description) == 40:
                         description += "..."
 
                     print(f"{sig_name:<15} | {linux_mark:<6} | {darwin_mark:<6} | {windows_mark:<7} | {description}")
             else:
-                current_platform = get_module_info()["platform"]
                 print(f"Signal Support on {current_platform.title()}")
                 print("-" * 30)
                 print("Signal         | Supported | Description")
                 print("-" * 50)
-
-                for sig_name in signal_names:
-                    # Get signal object from name
-                    sig_obj = getattr(signal, sig_name, None)
-                    if sig_obj is None:
-                        continue
-
-                    sig_info = get_signal_metadata(sig_name)
-                    if sig_info is None:
-                        continue
-                    platforms = sig_info.get("platforms", {})
-                    platform_info = platforms.get(current_platform, {"supported": False})
-                    supported = supports_signal(sig_obj)
-
+                for sig_info in catalog_signals:
+                    sig_name = sig_info["name"]
+                    support = sig_info.get("platform_support", {})
+                    supported = support.get(current_platform) == "native"
                     support_mark = "✅" if supported else "❌"
-                    description = sig_info.get("description", "")[:30]
+                    description = str(sig_info.get("description", ""))[:30]
                     if len(description) == 30:
                         description += "..."
 

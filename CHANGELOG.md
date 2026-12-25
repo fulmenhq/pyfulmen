@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > repository but never released — no git tags, no PyPI publication. They are
 > recorded for history; `v0.3.0` will ship this work together.
 
+### Breaking Changes
+
+- **`pyfulmen.signals` delegated to `sysprims` behind optional `pyfulmen[signals]` extra**:
+  - Install with `pip install 'pyfulmen[signals]'` (or `pyfulmen[full]`) to use `pyfulmen.signals`. Bare `pip install pyfulmen` never imports `sysprims`; importing `pyfulmen.signals` without the extra raises `ImportError` naming `pyfulmen[signals]`.
+  - Replaced legacy bespoke registry/platform/reload/HTTP helper APIs (`handle`, `on_shutdown`, `on_reload`, `on_force_quit`, `get_registry`, `supports_signal`, `get_signal_metadata`, `SignalEndpointHelper`, `ConfigReloader`) with direct re-exports of `sysprims` (`SignalManager`, `SignalManagerPolicy`, `SignalManagerReducer`, `DoubleTap`, `GraceMs`, `Readiness`, `SignalManagerError`, catalog lookups, and signal constants) plus Fulmen adapters:
+    - `fulmen_default_policy()` / `fulmen_default_manager()` (`FULMEN_DEFAULT_INT_GRACE_MS = 5000`, `FULMEN_DEFAULT_TERM_GRACE_MS = 30000`, catalog SIGINT double-tap, and `os._exit` process exit adapter)
+    - `match_signal_names()` with `MAX_SIGNAL_GLOB_PATTERN = 64` input cap
+    - `AsyncioSignalBridge` (`call_soon_threadsafe` adapter; no `loop.add_signal_handler` calls)
+    - `AdminSignalEndpoint` / `create_signal_endpoint()` / `create_bearer_token_auth()` (explicit `dispatch` callback shape)
+  - **Migration note (force-exit behavior):** Bare `SignalManager()` uses `sysprims` opt-in defaults (no grace deadlines, no double-tap, and no exit adapter). To reproduce Fulmen's default force-exit semantics, use `fulmen_default_manager()` (or pass `fulmen_default_policy()` and call `manager.set_exit_adapter(os._exit)`).
+
 ### Changed
 
 - Refreshed runtime and development dependencies in `uv.lock` (respecting 7-day cooling policy)
