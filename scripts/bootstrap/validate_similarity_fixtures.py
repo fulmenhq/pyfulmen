@@ -19,9 +19,7 @@ except ImportError:
     exit(1)
 
 
-def normalize_unicode(
-    text: str, form: Literal["NFC", "NFD", "NFKC", "NFKD"] = "NFC"
-) -> str:
+def normalize_unicode(text: str, form: Literal["NFC", "NFD", "NFKC", "NFKD"] = "NFC") -> str:
     """Normalize Unicode string using specified form (NFC, NFKD, etc.)."""
     return unicodedata.normalize(form, text)
 
@@ -79,13 +77,9 @@ def compute_damerau_unrestricted(input_a: str, input_b: str) -> dict[str, float]
     return {"distance": dist, "score": score}
 
 
-def compute_jaro_winkler(
-    input_a: str, input_b: str, prefix_weight: float = 0.1
-) -> float:
+def compute_jaro_winkler(input_a: str, input_b: str, prefix_weight: float = 0.1) -> float:
     """Compute Jaro-Winkler similarity score."""
-    return distance.JaroWinkler.similarity(
-        input_a, input_b, prefix_weight=prefix_weight
-    )
+    return distance.JaroWinkler.similarity(input_a, input_b, prefix_weight=prefix_weight)
 
 
 def find_longest_common_substring(needle: str, haystack: str) -> tuple[int, int, int]:
@@ -149,9 +143,7 @@ def compute_suggestion_scores(
             score = result["score"]
         elif metric == "jaro_winkler":
             prefix_weight = 0.1 if prefer_prefix else 0.1
-            score = compute_jaro_winkler(
-                normalized_query, normalized_candidate, prefix_weight
-            )
+            score = compute_jaro_winkler(normalized_query, normalized_candidate, prefix_weight)
         elif metric == "substring":
             result = compute_substring(normalized_query, normalized_candidate)
             score = result["score"]
@@ -230,8 +222,7 @@ def validate_test_case(test_case: dict) -> list[str]:
 
             if abs(case["expected_score"] - score) > 1e-10:
                 errors.append(
-                    f"  ❌ {case['description']}: score mismatch "
-                    f"(expected {case['expected_score']}, got {score})"
+                    f"  ❌ {case['description']}: score mismatch (expected {case['expected_score']}, got {score})"
                 )
 
     elif category == "substring":
@@ -248,9 +239,7 @@ def validate_test_case(test_case: dict) -> list[str]:
 
             if "expected_range" in case:
                 if "range" not in result:
-                    errors.append(
-                        f"  ❌ {case['description']}: expected range but got none"
-                    )
+                    errors.append(f"  ❌ {case['description']}: expected range but got none")
                 elif (
                     case["expected_range"]["start"] != result["range"]["start"]
                     or case["expected_range"]["end"] != result["range"]["end"]
@@ -296,7 +285,7 @@ def validate_test_case(test_case: dict) -> list[str]:
                     f"(expected {len(expected)}, got {len(suggestions)})"
                 )
             else:
-                for i, (exp, got) in enumerate(zip(expected, suggestions)):
+                for i, (exp, got) in enumerate(zip(expected, suggestions, strict=True)):
                     if exp["value"] != got["value"]:
                         errors.append(
                             f"  ❌ {case['description']}: suggestion[{i}] value mismatch "

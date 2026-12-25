@@ -8,9 +8,8 @@ This test file verifies that all audit notes have been addressed:
 4. Fixtures and examples alignment with schema
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -93,7 +92,7 @@ class TestAuditFixes:
             # Should parse as ISO format with Z or +00:00 timezone
             parsed_time = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
             # Should be in UTC (within reasonable test window)
-            now_utc = datetime.now(ZoneInfo("UTC"))
+            now_utc = datetime.now(UTC)
             time_diff = abs((now_utc - parsed_time).total_seconds())
             assert time_diff < 60  # Within 1 minute
 

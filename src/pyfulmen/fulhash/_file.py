@@ -109,6 +109,9 @@ def hash_file(
     if isinstance(path, str):
         path = Path(path)
 
+    if path.is_dir():
+        raise IsADirectoryError(f"Path is a directory, not a file: {path}")
+
     # Create streaming hasher
     hasher = stream(algorithm)
     bytes_read = 0

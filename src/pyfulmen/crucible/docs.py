@@ -59,8 +59,8 @@ def list_available_docs(category: str | None = None) -> list[str]:
     # Find all .md files recursively
     md_files = search_dir.rglob("*.md")
 
-    # Return paths relative to docs/crucible-py/
-    relative_paths = [str(f.relative_to(docs_dir)) for f in md_files]
+    # Return paths relative to docs/crucible-py/ using POSIX separators
+    relative_paths = [f.relative_to(docs_dir).as_posix() for f in md_files]
 
     return sorted(relative_paths)
 
@@ -85,7 +85,7 @@ def get_doc_path(path: str) -> Path:
     docs_dir = _paths.get_docs_dir()
     doc_path = docs_dir / path
 
-    if not doc_path.exists():
+    if not doc_path.is_file():
         raise FileNotFoundError(
             f"Documentation not found: {path}\n"
             f"Expected at: {doc_path}\n"
@@ -114,7 +114,7 @@ def read_doc(path: str) -> str:
         True
     """
     doc_path = get_doc_path(path)
-    return doc_path.read_text()
+    return doc_path.read_text(encoding="utf-8")
 
 
 def get_documentation(path: str) -> str:

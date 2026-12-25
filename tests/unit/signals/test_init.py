@@ -6,6 +6,8 @@ import signal as stdlib_signal
 import sys
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, "src")
 
 import pyfulmen.signals
@@ -106,6 +108,7 @@ class TestPlatformSpecificBehavior:
         assert pyfulmen.signals.supports_signal(stdlib_signal.SIGTERM) is True
         assert pyfulmen.signals.supports_signal(stdlib_signal.SIGINT) is True
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     @patch("pyfulmen.signals._platform._get_platform_name")
     def test_supports_signal_windows_behavior(self, mock_platform):
         """Test signal support detection on Windows."""
@@ -123,6 +126,7 @@ class TestPlatformSpecificBehavior:
         assert pyfulmen.signals.supports_signal(stdlib_signal.SIGUSR1) is False
         assert pyfulmen.signals.supports_signal(stdlib_signal.SIGUSR2) is False
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     @patch("pyfulmen.signals._platform._get_platform_name")
     def test_supports_signal_unix_behavior(self, mock_platform):
         """Test signal support detection on Unix."""

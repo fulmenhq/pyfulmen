@@ -50,7 +50,7 @@ def _load_terminal_catalog() -> None:
 
     if user_config_path.exists():
         try:
-            with open(user_config_path) as f:
+            with open(user_config_path, encoding="utf-8") as f:
                 user_data = yaml.safe_load(f)
             user_overrides = TerminalOverrides(**user_data)
             _merge_terminal_configs(_terminal_catalog, user_overrides)

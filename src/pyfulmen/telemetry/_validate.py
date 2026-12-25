@@ -16,7 +16,7 @@ def _load_metrics_taxonomy() -> dict[str, Any]:
     from ..crucible import _paths
 
     taxonomy_path = _paths.get_config_dir() / "taxonomy" / "metrics.yaml"
-    with open(taxonomy_path) as f:
+    with open(taxonomy_path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 

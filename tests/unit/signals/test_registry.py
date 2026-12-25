@@ -1,6 +1,7 @@
 """Tests for signal handler registry and management."""
 
 import signal as stdlib_signal
+import sys
 import threading
 from unittest.mock import patch
 
@@ -232,6 +233,7 @@ class TestSignalRegistry:
         assert isinstance(state, DoubleTapState)
         assert state is registry._double_tap
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     @patch("pyfulmen.signals._registry.stdlib_signal.signal")
     @patch("pyfulmen.signals._registry.Logger")
     def test_register_windows_fallback_signal(self, mock_logger_class, mock_signal):
@@ -298,6 +300,7 @@ class TestPublicAPI:
         with pytest.raises(ValueError, match="Unknown signal name"):
             handle("INVALID_SIGNAL", dummy_handler)
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     @patch("pyfulmen.signals._registry.stdlib_signal.signal")
     @patch("pyfulmen.signals._registry.Logger")
     @patch("pyfulmen.signals._registry._registry")
@@ -346,6 +349,7 @@ class TestPublicAPI:
         assert len(registry.get_handlers(stdlib_signal.SIGTERM)) == initial_term_handlers + 1
         assert len(registry.get_handlers(stdlib_signal.SIGINT)) == initial_int_handlers + 1
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     def test_on_reload_registers_sighup(self):
         """Test on_reload registers for SIGHUP."""
         registry = get_registry()
@@ -359,6 +363,7 @@ class TestPublicAPI:
         # Should have one more handler
         assert len(registry.get_handlers(stdlib_signal.SIGHUP)) == initial_handlers + 1
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Unix signal constants unavailable on Windows")
     def test_on_force_quit_registers_sigquit(self):
         """Test on_force_quit registers for SIGQUIT."""
         registry = get_registry()

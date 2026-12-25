@@ -107,6 +107,7 @@ Context manager for temporarily overriding application identity in tests.
 ```python
 from pyfulmen.appidentity import AppIdentity, override_identity_for_testing
 
+
 def test_something():
     test_identity = AppIdentity(
         binary_name="testapp",
@@ -115,7 +116,7 @@ def test_something():
         config_name="testapp",
         description="Test application",
         _raw_metadata={},
-        _provenance={}
+        _provenance={},
     )
 
     with override_identity_for_testing(test_identity):
@@ -214,7 +215,7 @@ identity = get_identity()
 config, diagnostics, sources = load_layered_config(
     category="myapp",
     version="1.0.0",
-    identity=identity  # Optional - will use get_identity() if not provided
+    identity=identity,  # Optional - will use get_identity() if not provided
 )
 ```
 
@@ -226,6 +227,7 @@ config, diagnostics, sources = load_layered_config(
 import pytest
 from pyfulmen.appidentity import AppIdentity, override_identity_for_testing
 
+
 def test_with_mock_identity():
     mock_identity = AppIdentity(
         binary_name="test",
@@ -234,11 +236,12 @@ def test_with_mock_identity():
         config_name="test",
         description="Test",
         _raw_metadata={},
-        _provenance={}
+        _provenance={},
     )
 
     with override_identity_for_testing(mock_identity):
         from pyfulmen.appidentity import get_identity
+
         identity = get_identity()
         assert identity.binary_name == "test"
 ```
@@ -281,9 +284,11 @@ Enable debug output to see discovery process:
 
 ```python
 import logging
+
 logging.basicConfig(level=logging.DEBUG)
 
 from pyfulmen.appidentity import get_identity
+
 identity = get_identity()  # Will show discovery steps
 ```
 

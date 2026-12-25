@@ -10,7 +10,6 @@ compatibility coverage without depending on system Python outside uv.
 
 from __future__ import annotations
 
-from pathlib import Path
 import argparse
 import importlib
 import json
@@ -18,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+from pathlib import Path
 
 DIST_DIR = Path("dist")
 DEFAULT_IMPORTS = [
@@ -29,13 +29,9 @@ DEFAULT_IMPORTS = [
 
 
 def _latest_wheel() -> Path:
-    wheels = sorted(
-        DIST_DIR.glob("*.whl"), key=lambda p: p.stat().st_mtime, reverse=True
-    )
+    wheels = sorted(DIST_DIR.glob("*.whl"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not wheels:
-        raise SystemExit(
-            "❌ No wheel artifacts in dist/. Run 'make release-build' first."
-        )
+        raise SystemExit("❌ No wheel artifacts in dist/. Run 'make release-build' first.")
     return wheels[0]
 
 

@@ -15,7 +15,7 @@ def load_fixtures():
     """Load similarity fixtures from Crucible SSOT."""
     fixture_path = "config/crucible-py/library/similarity/fixtures.yaml"
 
-    with open(fixture_path) as f:
+    with open(fixture_path, encoding="utf-8") as f:
         data = yaml.safe_load(f)
 
     return data["test_cases"]
@@ -174,7 +174,7 @@ class TestFixtureMetadata:
         """Verify fixture version is compatible (v2.0)."""
         fixture_path = "config/crucible-py/library/similarity/fixtures.yaml"
 
-        with open(fixture_path) as f:
+        with open(fixture_path, encoding="utf-8") as f:
             data = yaml.safe_load(f)
 
         assert "version" in data

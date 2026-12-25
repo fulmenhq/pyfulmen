@@ -4,6 +4,10 @@ Validates hash_file and hash() dispatcher with temp files, error handling,
 and equivalence to block hashing.
 """
 
+import os
+import sys
+from unittest.mock import patch
+
 import pytest
 
 from pyfulmen.fulhash import (
@@ -128,9 +132,12 @@ class TestHashFileErrors:
         with pytest.raises(IsADirectoryError, match="directory, not a file"):
             hash_file(directory)
 
+    @pytest.mark.skipif(
+        sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        reason="chmod(0o000) does not restrict read access on Windows or as root",
+    )
     def test_hash_file_permission_error(self, tmp_path):
         """Test hashing unreadable file raises PermissionError."""
-        # This test may be skipped on some platforms
         file_path = tmp_path / "unreadable.txt"
         file_path.write_bytes(b"content")
 
@@ -143,6 +150,17 @@ class TestHashFileErrors:
         finally:
             # Restore permissions for cleanup
             file_path.chmod(0o644)
+
+    def test_hash_file_permission_error_propagated(self, tmp_path):
+        """Test PermissionError propagation on all platforms including Windows."""
+        file_path = tmp_path / "restricted.txt"
+        file_path.write_bytes(b"content")
+
+        with (
+            patch("builtins.open", side_effect=PermissionError("denied")),
+            pytest.raises(PermissionError, match="Permission denied"),
+        ):
+            hash_file(file_path)
 
 
 class TestHashDispatcher:

@@ -7,6 +7,7 @@ the verify()/multi_hash() str-branch deprecation warnings.
 """
 
 import io
+import re
 
 import pytest
 
@@ -355,5 +356,5 @@ class TestDispatcherDeprecation:
     def test_verify_file_delegates_to_hash_file_error_wording(self, tmp_path):
         """Path branch error wording preserved after hash_file delegation."""
         missing = tmp_path / "missing.bin"
-        with pytest.raises(FileNotFoundError, match=f"File not found: {missing}"):
+        with pytest.raises(FileNotFoundError, match=re.escape(f"File not found: {missing}")):
             verify(missing, DATA_XXH3)

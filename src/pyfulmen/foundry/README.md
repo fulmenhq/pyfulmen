@@ -39,6 +39,7 @@ Immutable data model for events, messages, and structured data.
 from pyfulmen.foundry import FulmenDataModel, generate_correlation_id
 from pydantic import Field, computed_field
 
+
 class LogEvent(FulmenDataModel):
     message: str
     correlation_id: str = Field(default_factory=generate_correlation_id)
@@ -49,6 +50,7 @@ class LogEvent(FulmenDataModel):
     def message_length(self) -> int:
         """Computed field - excluded from serialization by default."""
         return len(self.message)
+
 
 event = LogEvent(message="Request processed")
 
@@ -83,10 +85,12 @@ Flexible configuration model for three-layer config loading.
 ```python
 from pyfulmen.foundry import FulmenConfigModel
 
+
 class LoggingConfig(FulmenConfigModel):
     service: str
     level: str = "INFO"
     sinks: list = []
+
 
 base = LoggingConfig(service="myapp", sinks=[{"type": "console"}])
 override = LoggingConfig(service="myapp", level="DEBUG")
@@ -116,16 +120,14 @@ Immutable catalog entry for reference data from Crucible.
 ```python
 from pyfulmen.foundry import FulmenCatalogModel
 
+
 class Pattern(FulmenCatalogModel):
     id: str
     pattern: str
     pattern_type: str
 
-email_pattern = Pattern(
-    id="email",
-    pattern=r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$",
-    pattern_type="regex"
-)
+
+email_pattern = Pattern(id="email", pattern=r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", pattern_type="regex")
 ```
 
 ## Computed Fields (Pydantic v2.12+)
@@ -142,6 +144,7 @@ Computed fields are automatically excluded from `to_json_dict()` to enable safe 
 from pydantic import computed_field
 from pyfulmen.foundry import FulmenDataModel
 
+
 class LogEvent(FulmenDataModel):
     message: str
     severity: str
@@ -152,6 +155,7 @@ class LogEvent(FulmenDataModel):
         """Map severity to numeric level."""
         levels = {"DEBUG": 10, "INFO": 20, "WARN": 30, "ERROR": 40}
         return levels.get(self.severity, 0)
+
 
 event = LogEvent(message="test", severity="INFO")
 
@@ -524,11 +528,11 @@ from pyfulmen.foundry import (
 )
 
 # Validate country codes (all formats)
-if validate_country_code("US"):      # Alpha-2
+if validate_country_code("US"):  # Alpha-2
     print("Valid")
-if validate_country_code("usa"):     # Alpha-3 (case-insensitive)
+if validate_country_code("usa"):  # Alpha-3 (case-insensitive)
     print("Valid")
-if validate_country_code("76"):      # Numeric (Brazil)
+if validate_country_code("76"):  # Numeric (Brazil)
     print("Valid")
 
 # Quick lookups
@@ -563,12 +567,12 @@ mime = detect_mime_type(data)
 print(mime.mime)  # application/json
 
 # Handles BOM and whitespace
-data = b"\xef\xbb\xbf  {\"key\": \"value\"}"
+data = b'\xef\xbb\xbf  {"key": "value"}'
 mime = detect_mime_type(data)
 print(mime.id)  # json
 
 # Returns None for unknown/binary
-binary = b"\x00\x01\x02\xFF"
+binary = b"\x00\x01\x02\xff"
 mime = detect_mime_type(binary)
 print(mime)  # None
 ```
@@ -579,15 +583,15 @@ print(mime)  # None
 from pyfulmen.foundry import detect_mime_type_from_reader
 
 # Detect from stream (preserves reader)
-with open('upload.dat', 'rb') as f:
+with open("upload.dat", "rb") as f:
     mime, reader = detect_mime_type_from_reader(f)
-    if mime and mime.id == 'json':
+    if mime and mime.id == "json":
         # Continue processing with reader
         data = json.load(reader)
 
 # HTTP request body detection
 mime, body_reader = detect_mime_type_from_reader(request.body, max_bytes=512)
-if mime and mime.id == 'json':
+if mime and mime.id == "json":
     process_json(body_reader)
 ```
 
@@ -597,12 +601,12 @@ if mime and mime.id == 'json':
 from pyfulmen.foundry import detect_mime_type_from_file
 
 # Detect from file path
-mime = detect_mime_type_from_file('config.json')
+mime = detect_mime_type_from_file("config.json")
 if mime:
-    print(f'Detected: {mime.mime}')
+    print(f"Detected: {mime.mime}")
 
 # Handles large files (reads first 512 bytes)
-mime = detect_mime_type_from_file('large_data.csv')
+mime = detect_mime_type_from_file("large_data.csv")
 ```
 
 **Supported Formats**:
@@ -766,25 +770,16 @@ from pyfulmen.foundry import similarity
 
 # Basic similarity with default Levenshtein metric
 similarity.distance("kitten", "sitting")  # 3
-similarity.score("kitten", "sitting")     # 0.571...
+similarity.score("kitten", "sitting")  # 0.571...
 
 # Typo correction with Damerau OSA (handles transpositions)
 similarity.distance("teh", "the", metric="damerau_osa")  # 1
 
 # CLI suggestions with Jaro-Winkler (rewards prefixes)
-suggestions = similarity.suggest(
-    "terrafrom",
-    ["terraform", "format", "validate"],
-    metric="jaro_winkler"
-)
+suggestions = similarity.suggest("terrafrom", ["terraform", "format", "validate"], metric="jaro_winkler")
 
 # Fuzzy matching with aggressive normalization
-suggestions = similarity.suggest(
-    "café!",
-    ["Cafe", "CAFE"],
-    normalize_preset="aggressive",
-    min_score=0.8
-)
+suggestions = similarity.suggest("café!", ["Cafe", "CAFE"], normalize_preset="aggressive", min_score=0.8)
 ```
 
 ### Similarity Metrics
@@ -796,17 +791,17 @@ from pyfulmen.foundry import similarity
 
 # Levenshtein (default) - insertions, deletions, substitutions
 similarity.distance("kitten", "sitting")  # 3
-similarity.score("kitten", "sitting")     # 0.5714285714285714
+similarity.score("kitten", "sitting")  # 0.5714285714285714
 
 # Damerau-Levenshtein OSA - adds adjacent transpositions
 # Best for: typo correction, spell checking, CLI fuzzy matching
 similarity.distance("abcd", "abdc", metric="damerau_osa")  # 1
-similarity.score("abcd", "abdc", metric="damerau_osa")     # 0.75
+similarity.score("abcd", "abdc", metric="damerau_osa")  # 0.75
 
 # Damerau-Levenshtein Unrestricted - unrestricted transpositions
 # Best for: general similarity, DNA sequencing, complex transformations
 similarity.distance("CA", "ABC", metric="damerau_unrestricted")  # 2
-similarity.score("CA", "ABC", metric="damerau_unrestricted")     # 0.33333...
+similarity.score("CA", "ABC", metric="damerau_unrestricted")  # 0.33333...
 
 # Jaro-Winkler - similarity for short strings with common prefixes
 # Best for: name matching, short text comparison, record linkage
@@ -861,10 +856,10 @@ from pyfulmen.foundry import similarity
 # Normalization presets (v2.0.0)
 text = "  Café-Zürich! 🎉  "
 
-similarity.apply_normalization_preset(text, "none")       # "  Café-Zürich! 🎉  "
-similarity.apply_normalization_preset(text, "minimal")    # "Café-Zürich! 🎉"
-similarity.apply_normalization_preset(text, "default")    # "café-zürich! 🎉"
-similarity.apply_normalization_preset(text, "aggressive") # "cafezurich "
+similarity.apply_normalization_preset(text, "none")  # "  Café-Zürich! 🎉  "
+similarity.apply_normalization_preset(text, "minimal")  # "Café-Zürich! 🎉"
+similarity.apply_normalization_preset(text, "default")  # "café-zürich! 🎉"
+similarity.apply_normalization_preset(text, "aggressive")  # "cafezurich "
 
 # Legacy API (backward compatible)
 similarity.normalize("  Hello World  ")  # "hello world"
@@ -898,7 +893,7 @@ suggestions = similarity.suggest(
     ["terraform", "terraform-apply", "format"],
     metric="jaro_winkler",  # Best for prefix matching
     min_score=0.7,
-    max_suggestions=3
+    max_suggestions=3,
 )
 # Returns terraform commands ranked by prefix similarity
 
@@ -907,16 +902,13 @@ suggestions = similarity.suggest(
     "café",
     ["Cafe", "CAFE", "cache"],
     normalize_preset="aggressive",  # Strip accents, case, punctuation
-    min_score=0.8
+    min_score=0.8,
 )
 # Returns: ["Cafe", "CAFE"] (cache excluded, too different)
 
 # Basic usage (backward compatible)
 suggestions = similarity.suggest(
-    "cofnig",
-    ["config", "configure", "confirm", "conflict"],
-    min_score=0.6,
-    max_suggestions=3
+    "cofnig", ["config", "configure", "confirm", "conflict"], min_score=0.6, max_suggestions=3
 )
 # [Suggestion(score=0.833..., value='config'),
 #  Suggestion(score=0.625, value='configure'),
@@ -940,16 +932,18 @@ suggestions = similarity.suggest("xyz", ["abc", "def"], min_score=0.8)
 ```python
 # Adjust prefix scaling (default: 0.1)
 score = similarity.score(
-    "testing", "test",
+    "testing",
+    "test",
     metric="jaro_winkler",
-    jaro_prefix_scale=0.15  # More weight to common prefixes
+    jaro_prefix_scale=0.15,  # More weight to common prefixes
 )
 
 # Maximum prefix length (default: 4)
 score = similarity.score(
-    "testing", "test",
+    "testing",
+    "test",
     metric="jaro_winkler",
-    jaro_max_prefix=2  # Only consider first 2 characters
+    jaro_max_prefix=2,  # Only consider first 2 characters
 )
 ```
 
@@ -1086,11 +1080,11 @@ NormalizationPreset = Literal[
 ```python
 @dataclass(frozen=True, order=True)
 class Suggestion:
-    score: float                          # Similarity score (0.0-1.0)
-    value: str                            # Candidate string
+    score: float  # Similarity score (0.0-1.0)
+    value: str  # Candidate string
     matched_range: tuple[int, int] | None = None  # v2.0.0: Substring match location
-    reason: str | None = None             # v2.0.0: Match type explanation
-    normalized_value: str | None = None   # v2.0.0: Normalized form
+    reason: str | None = None  # v2.0.0: Match type explanation
+    normalized_value: str | None = None  # v2.0.0: Normalized form
 ```
 
 ### Standards Compliance

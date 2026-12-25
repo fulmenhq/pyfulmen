@@ -24,8 +24,11 @@ hooks:
   pre-push:
     - command: "assess"
       args:
+        # Python dependency license/vuln checks run via `make license-audit` and
+        # `.github/workflows/audit.yml` (`pip-audit`); goneat's Python dependency
+        # analyzer is a stub in v0.6.12.
         - "--categories"
-        - "format,lint,security,dependencies"
+        - "format,lint,security"
         - "--fail-on"
         - "high"
         - "--exclude"

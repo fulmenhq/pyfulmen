@@ -120,7 +120,7 @@ def load_schema(category: str, version: str, name: str) -> dict[str, Any]:
     schema_path = get_schema_path(category, version, name)
 
     try:
-        with open(schema_path) as f:
+        with open(schema_path, encoding="utf-8") as f:
             if schema_path.suffix == ".json":
                 return json.load(f)
             else:  # .yaml or .yml

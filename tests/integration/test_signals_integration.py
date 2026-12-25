@@ -106,7 +106,6 @@ class TestSignalsCrossModuleIntegration:
         """Test signal support detection."""
         # Test signal support detection
         sigterm_supported = supports_signal(stdlib_signal.SIGTERM)
-        sighup_supported = supports_signal(stdlib_signal.SIGHUP)
         sigint_supported = supports_signal(stdlib_signal.SIGINT)
 
         # SIGTERM and SIGINT should be supported on all platforms
@@ -114,10 +113,9 @@ class TestSignalsCrossModuleIntegration:
         assert sigint_supported, "SIGINT should be supported"
 
         # SIGHUP should be supported on Unix platforms
-        # (This test will pass on current platform)
         current_platform = get_module_info()["platform"]
-        if current_platform != "windows":
-            assert sighup_supported, f"SIGHUP should be supported on {current_platform}"
+        if current_platform != "windows" and hasattr(stdlib_signal, "SIGHUP"):
+            assert supports_signal(stdlib_signal.SIGHUP), f"SIGHUP should be supported on {current_platform}"
 
     def test_http_helper_signal_requests(self):
         """Test HTTP helper builds proper signal requests."""
@@ -204,4 +202,4 @@ class TestSignalsErrorHandlingIntegration:
 
         # Platform should be a string
         assert isinstance(info["platform"], str)
-        assert info["platform"] in ["linux", "darwin", "windows", "freebsd", "unix"]
+        assert info["platform"] in ["linux", "darwin", "windows", "win32", "freebsd", "unix"]

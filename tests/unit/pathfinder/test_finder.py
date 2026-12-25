@@ -142,7 +142,7 @@ class TestFindFiles:
         query = FindQuery(root=str(temp_file_tree), include=["subdir/**/*.json"])
         results = finder.find_files(query)
 
-        paths = sorted(r.relative_path for r in results)
+        paths = sorted(Path(r.relative_path).as_posix() for r in results)
         assert "subdir/nested_dir/nested.json" in paths
 
     def test_exclude_patterns(self, temp_file_tree):
@@ -199,7 +199,7 @@ class TestFindFiles:
         paths = [r.relative_path for r in results]
         assert "file1.py" in paths
 
-        nested_instances = [r for r in results if r.source_path.endswith("subdir/nested.py")]
+        nested_instances = [r for r in results if Path(r.source_path).as_posix().endswith("subdir/nested.py")]
         assert len(nested_instances) == 1
 
     def test_fulmenignore_patterns(self, temp_file_tree):
@@ -211,7 +211,7 @@ class TestFindFiles:
         query = FindQuery(root=str(temp_file_tree), include=["**/*.py", "**/*.txt"])
         results = finder.find_files(query)
 
-        paths = [r.relative_path for r in results]
+        paths = [Path(r.relative_path).as_posix() for r in results]
         assert "file1.py" in paths
         assert "subdir/nested.py" not in paths
         assert "file2.txt" not in paths

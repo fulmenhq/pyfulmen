@@ -33,6 +33,11 @@ DEFAULT_MAX_COMPRESSION_RATIO = 100.0  # 100:1 (warn, don't fail by default)
 logger = logging.getLogger(__name__)
 
 
+def _is_absolute_or_rooted(path: str) -> bool:
+    """Return True if path is absolute or POSIX/UNC-rooted on any platform."""
+    return os.path.isabs(path) or path.startswith(("/", "\\"))
+
+
 def normalize_path(path: str) -> str:
     """Normalize a path for safe comparison.
 
@@ -51,23 +56,21 @@ def normalize_path(path: str) -> str:
         >>> normalize_path("/foo//bar/")
         '/foo/bar'
     """
-    # Convert to Path for normalization
-    p = Path(path)
-
-    # Resolve . and .. but don't follow symlinks
-    parts = []
-    for part in p.parts:
+    posix_input = path.replace("\\", "/")
+    is_rooted = posix_input.startswith("/")
+    parts: list[str] = []
+    for part in posix_input.split("/"):
+        if not part or part == ".":
+            continue
         if part == "..":
             if parts:
                 parts.pop()
-        elif part != ".":
+        else:
             parts.append(part)
 
-    # Rebuild path
-    if p.is_absolute():
-        return str(Path("/").joinpath(*parts))
-    else:
-        return str(Path(*parts)) if parts else "."
+    if is_rooted:
+        return "/" + "/".join(parts)
+    return "/".join(parts) if parts else "."
 
 
 def validate_path_traversal(path: str, base: str) -> None:
@@ -90,8 +93,8 @@ def validate_path_traversal(path: str, base: str) -> None:
         >>> validate_path_traversal("../etc/passwd", "/tmp/dest")  # RAISES
         >>> validate_path_traversal("/etc/passwd", "/tmp/dest")  # RAISES
     """
-    # Reject absolute paths
-    if os.path.isabs(path):
+    # Reject absolute or rooted paths (including POSIX-rooted paths on Windows)
+    if _is_absolute_or_rooted(path):
         raise PathTraversalError(
             f"Path traversal detected: absolute path '{path}' not allowed",
             context={
@@ -144,8 +147,8 @@ def validate_symlink_target(link: str, target: str, base: str) -> None:
         >>> validate_symlink_target("link.txt", "target.txt", "/tmp/dest")  # OK
         >>> validate_symlink_target("link.txt", "../../../etc/passwd", "/tmp/dest")  # RAISES
     """
-    # Reject absolute target paths
-    if os.path.isabs(target):
+    # Reject absolute or rooted target paths (including POSIX-rooted paths on Windows)
+    if _is_absolute_or_rooted(target):
         raise SymlinkError(
             f"Symlink validation failed: absolute target '{target}' not allowed",
             context={
