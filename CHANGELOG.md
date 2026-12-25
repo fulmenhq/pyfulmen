@@ -43,14 +43,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
         manager.wait()
     ```
   - **Migration snippet (asyncio):**
+    The shutdown hook must signal `main()` to return so `with manager:` can restore OS handlers cleanly (once shutdown completes, the manager stops and ignores further signals until `close()`).
+
     ```python
     import asyncio
     from pyfulmen.signals import AsyncioSignalBridge, fulmen_default_manager
 
     async def main(manager):
+        stop_event = asyncio.Event()
         bridge = AsyncioSignalBridge(manager)
-        bridge.on_shutdown(async_cleanup)
-        await run_server()
+
+        async def cleanup(sig_id: str) -> None:
+            try:
+                await async_cleanup()
+            finally:
+                stop_event.set()
+
+        bridge.on_shutdown(cleanup)
+        await stop_event.wait()
 
     manager = fulmen_default_manager()
     with manager:

@@ -77,9 +77,13 @@ async def test_bridge_on_shutdown_supports_sync_and_awaitable_and_propagates_err
     async def failing_hook(_sig_id: str) -> None:
         raise RuntimeError("boom-from-async-hook")
 
+    async def timeout_hook(_sig_id: str) -> None:
+        raise TimeoutError("hook-timeout")
+
     bridge.on_shutdown(sync_hook)
     bridge.on_shutdown(awaitable_hook)
     bridge.on_shutdown(failing_hook)
+    bridge.on_shutdown(timeout_hook)
 
     caught: list[Exception] = []
 
@@ -87,10 +91,11 @@ async def test_bridge_on_shutdown_supports_sync_and_awaitable_and_propagates_err
         hooks = list(manager._shutdown_hooks)  # noqa: SLF001
         hooks[0]("term")
         hooks[1]("term")
-        try:
-            hooks[2]("term")
-        except RuntimeError as exc:
-            caught.append(exc)
+        for hook in hooks[2:]:
+            try:
+                hook("term")
+            except (RuntimeError, TimeoutError) as exc:
+                caught.append(exc)
 
     t = threading.Thread(target=_worker)
     t.start()
@@ -99,8 +104,10 @@ async def test_bridge_on_shutdown_supports_sync_and_awaitable_and_propagates_err
     t.join(timeout=5.0)
 
     assert seen == ["sync:term", "awaitable:term"]
-    assert len(caught) == 1
+    assert len(caught) == 2
     assert "boom-from-async-hook" in str(caught[0])
+    assert isinstance(caught[1], TimeoutError)
+    assert "hook-timeout" in str(caught[1])
 
 
 @pytest.mark.asyncio
@@ -138,6 +145,64 @@ def test_bridge_handles_closed_loop_gracefully() -> None:
     for fn in manager._shutdown_hooks:  # noqa: SLF001
         fn("term")
     assert called == []
+
+
+def test_bridge_on_shutdown_does_not_hang_on_idle_or_stopped_loop() -> None:
+    """on_shutdown returns promptly if an explicit loop is not running or stops mid-hook."""
+    # 1) Open but non-running loop must return immediately (never hang)
+    idle_loop = asyncio.new_event_loop()
+    try:
+        manager = SignalManager(SignalManagerPolicy(subscriptions=("int", "term")))
+        bridge = AsyncioSignalBridge(manager, loop=idle_loop)
+        bridge.on_shutdown(lambda _sig: None)
+        for fn in manager._shutdown_hooks:  # noqa: SLF001
+            fn("term")
+    finally:
+        idle_loop.close()
+
+    # 2) Running loop stopped while async hook is suspended must unblock promptly
+    loop = asyncio.new_event_loop()
+    started = threading.Event()
+
+    def _run_loop() -> None:
+        asyncio.set_event_loop(loop)
+        loop.run_forever()
+
+    loop_thread = threading.Thread(target=_run_loop, daemon=True)
+    loop_thread.start()
+    try:
+        # Wait until loop is running
+        deadline = time.monotonic() + 5.0
+        while not loop.is_running() and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+        manager2 = SignalManager(SignalManagerPolicy(subscriptions=("int", "term")))
+        bridge2 = AsyncioSignalBridge(manager2, loop=loop)
+
+        async def _suspended_hook(_sig: str) -> None:
+            started.set()
+            await asyncio.sleep(30.0)
+
+        bridge2.on_shutdown(_suspended_hook)
+
+        worker_done = threading.Event()
+
+        def _worker() -> None:
+            for fn in manager2._shutdown_hooks:  # noqa: SLF001
+                fn("term")
+            worker_done.set()
+
+        w = threading.Thread(target=_worker, daemon=True)
+        w.start()
+        assert started.wait(timeout=5.0)
+        loop.call_soon_threadsafe(loop.stop)
+        assert worker_done.wait(timeout=5.0)
+        w.join(timeout=5.0)
+    finally:
+        if loop.is_running():
+            loop.call_soon_threadsafe(loop.stop)
+        loop_thread.join(timeout=5.0)
+        loop.close()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX SIGTERM/SIGINT subprocess signaling")

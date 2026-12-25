@@ -79,7 +79,7 @@ def _run_blocking_on_loop(
     is not emitted until the hook finishes (or raises, in which case the
     exception propagates to sysprims so ``shutdown_hook_failed`` is emitted).
     """
-    if loop.is_closed():
+    if loop.is_closed() or not loop.is_running():
         return
 
     async def _execute() -> None:
@@ -96,13 +96,22 @@ def _run_blocking_on_loop(
         # Loop is not running or closed concurrently.
         return
 
-    try:
-        future.result()
-    except (concurrent.futures.CancelledError, RuntimeError):
-        # Event loop shut down / cancelled tasks while waiting.
-        if loop.is_closed():
+    while True:
+        try:
+            future.result(timeout=0.05)
             return
-        raise
+        except concurrent.futures.TimeoutError:
+            if future.done():
+                future.result()
+                return
+            if loop.is_closed() or not loop.is_running():
+                future.cancel()
+                return
+        except (concurrent.futures.CancelledError, RuntimeError):
+            # Event loop shut down / cancelled tasks while waiting.
+            if loop.is_closed() or not loop.is_running():
+                return
+            raise
 
 
 class AsyncioSignalBridge:

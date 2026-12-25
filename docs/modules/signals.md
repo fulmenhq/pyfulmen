@@ -48,8 +48,10 @@ async def main(manager) -> None:
     bridge = AsyncioSignalBridge(manager)
 
     async def cleanup(sig_id: str) -> None:
-        await asyncio.sleep(0.1)
-        stop_event.set()
+        try:
+            await asyncio.sleep(0.1)
+        finally:
+            stop_event.set()
 
     bridge.on_shutdown(cleanup)
     bridge.on_reload(lambda: print("Reload requested"))
@@ -61,7 +63,7 @@ with manager:
     asyncio.run(main(manager))
 ```
 
-`bridge.on_shutdown()` blocks `sysprims`' callback thread until the async hook finishes so grace deadlines and double-tap force-exit remain enforced while cleanup runs. `bridge.on()` and `bridge.on_reload()` dispatch via `call_soon_threadsafe`.
+`bridge.on_shutdown()` blocks `sysprims`' callback thread until the async hook finishes so grace deadlines and double-tap force-exit remain enforced while cleanup runs. The shutdown hook must cause `main()` to return (for example by setting `stop_event`) so `with manager:` exits and restores OS signal handlers; once shutdown completes, the manager stops and ignores further signals until `close()`. `bridge.on()` and `bridge.on_reload()` dispatch via `call_soon_threadsafe`.
 
 ### Admin Signal Endpoint (`POST /admin/signal`)
 

@@ -209,7 +209,7 @@ class AdminSignalEndpoint:
             method_name = "warning" if level in ("warn", "warning") else level
             log_fn = getattr(self._logger, method_name, None)
             if callable(log_fn):
-                fields = " ".join(f"{k}={v}" for k, v in context.items() if v is not None)
+                fields = " ".join(f"{k}={json.dumps(v)}" for k, v in context.items() if v is not None)
                 formatted = f"{message} ({fields})" if fields else message
                 log_fn(formatted, extra={"audit_context": context})
             return
@@ -230,7 +230,7 @@ class AdminSignalEndpoint:
         try:
             log_fn(message, context=context)
         except TypeError:
-            fields = " ".join(f"{k}={v}" for k, v in context.items() if v is not None)
+            fields = " ".join(f"{k}={json.dumps(v)}" for k, v in context.items() if v is not None)
             formatted = f"{message} ({fields})" if fields else message
             log_fn(formatted)
 

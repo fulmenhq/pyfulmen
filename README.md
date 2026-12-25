@@ -193,8 +193,10 @@ async def main(manager):
     bridge = AsyncioSignalBridge(manager)
 
     async def cleanup(sig_id: str) -> None:
-        await asyncio.sleep(0.1)
-        stop_event.set()
+        try:
+            await asyncio.sleep(0.1)
+        finally:
+            stop_event.set()
 
     bridge.on_shutdown(cleanup)
     await stop_event.wait()
