@@ -168,7 +168,7 @@ class ConfigLoader:
             if not candidate.exists():
                 continue
             try:
-                with open(candidate) as handle:
+                with open(candidate, encoding="utf-8") as handle:
                     data = yaml.safe_load(handle)  # json safe via YAML parser
                 if data is None:
                     data = {}

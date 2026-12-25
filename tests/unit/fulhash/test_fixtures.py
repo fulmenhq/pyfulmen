@@ -13,7 +13,7 @@ from pyfulmen.fulhash import Algorithm, hash_bytes, hash_string
 
 # Load fixtures once at module level
 FIXTURES_PATH = Path("config/crucible-py/library/fulhash/fixtures.yaml")
-with open(FIXTURES_PATH) as f:
+with open(FIXTURES_PATH, encoding="utf-8") as f:
     FIXTURES_DATA = yaml.safe_load(f)
 
 BLOCK_FIXTURES = FIXTURES_DATA["fixtures"]

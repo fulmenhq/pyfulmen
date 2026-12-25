@@ -119,7 +119,7 @@ def load_config_defaults(category: str, version: str, name: str) -> dict[str, An
     config_path = get_config_path(category, version, name)
 
     try:
-        with open(config_path) as f:
+        with open(config_path, encoding="utf-8") as f:
             return yaml.safe_load(f)
     except yaml.YAMLError as e:
         raise ValueError(f"Failed to parse config {config_path}: {e}") from e

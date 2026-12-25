@@ -187,7 +187,7 @@ class TestPathfinderFulHashIntegration:
         )
 
         # Should find both root and nested Python files
-        paths = [r.relative_path for r in results]
+        paths = [Path(r.relative_path).as_posix() for r in results]
         assert "file1.py" in paths
         assert "subdir/nested.py" in paths
         assert len(results) == 2

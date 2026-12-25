@@ -108,9 +108,9 @@ def validate_file(schema_id: str, path: Path | str, *, use_goneat: bool = True) 
     if file_path.suffix in {".yaml", ".yml"}:
         import yaml
 
-        data = yaml.safe_load(file_path.read_text())
+        data = yaml.safe_load(file_path.read_text(encoding="utf-8"))
     else:
-        data = json.loads(file_path.read_text())
+        data = json.loads(file_path.read_text(encoding="utf-8"))
 
     return validate_data(schema_id, data, use_goneat=use_goneat)
 

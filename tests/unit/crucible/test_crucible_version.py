@@ -33,7 +33,7 @@ def test_get_crucible_info():
     assert "crucible" in info["metadata_dir"]
 
     # metadata_dir should point to actual metadata location
-    assert info["metadata_dir"].endswith(".crucible/metadata")
+    assert Path(info["metadata_dir"]).as_posix().endswith(".crucible/metadata")
 
 
 class TestGetCrucibleVersion:

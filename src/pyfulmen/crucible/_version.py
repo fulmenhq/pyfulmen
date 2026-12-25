@@ -76,7 +76,7 @@ def get_crucible_version() -> CrucibleVersion:
         )
 
     try:
-        with sync_keys_path.open() as f:
+        with sync_keys_path.open(encoding="utf-8") as f:
             data = yaml.safe_load(f)
 
         version = data.get("version")

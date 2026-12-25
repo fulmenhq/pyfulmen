@@ -202,4 +202,4 @@ class TestSignalsErrorHandlingIntegration:
 
         # Platform should be a string
         assert isinstance(info["platform"], str)
-        assert info["platform"] in ["linux", "darwin", "windows", "freebsd", "unix"]
+        assert info["platform"] in ["linux", "darwin", "windows", "win32", "freebsd", "unix"]

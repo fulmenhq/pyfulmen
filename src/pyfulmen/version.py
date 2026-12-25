@@ -35,7 +35,7 @@ def read_version() -> str:
     if not version_file.exists():
         raise FileNotFoundError(f"VERSION file not found at {version_file}")
 
-    version = version_file.read_text().strip()
+    version = version_file.read_text(encoding="utf-8").strip()
 
     if not version:
         raise ValueError("VERSION file is empty")
@@ -102,7 +102,7 @@ def validate_version_sync() -> dict[str, Any]:
     pyproject_path = _REPO_ROOT / "pyproject.toml"
     pyproject_version = None
     if pyproject_path.exists():
-        content = pyproject_path.read_text()
+        content = pyproject_path.read_text(encoding="utf-8")
         # Parse version from [project] section
         match = re.search(r'^version\s*=\s*["\']([^"\']+)["\']', content, re.MULTILINE)
         if match:
