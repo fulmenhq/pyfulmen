@@ -8,9 +8,9 @@ Every team writes their own HTTP status helpers, exit code enums, and country co
 - **Cross-language parity**: Same exit codes, signals, and schemas as gofulmen, rsfulmen, tsfulmen
 - **Type-safe**: Full type hints and Pydantic models throughout
 
-**Lifecycle Phase**: `alpha` | **Version**: 0.2.2 (unreleased) | **Coverage**: 93%
+**Lifecycle Phase**: `alpha` | **Version**: 0.3.0 | **Coverage**: 93%
 
-**Install**: Not yet published to PyPI. Install from a local wheel or editable checkout — see [Installation](#installation).
+**Install**: `pip install pyfulmen` (core) or `pip install 'pyfulmen[signals]'` (with `sysprims` signal handling) — see [Installation](#installation).
 
 ## Who Should Use This
 
@@ -303,12 +303,19 @@ events = drain_events()
 
 ## Installation
 
-### From PyPI (when published)
+### From PyPI
 
 ```bash
+# Core library (no native sysprims dependency)
 pip install pyfulmen
 # or with uv
 uv add pyfulmen
+
+# With sysprims-backed signal handling
+pip install 'pyfulmen[signals]'
+
+# All optional extras
+pip install 'pyfulmen[full]'
 ```
 
 ### From Local Wheel (for testing/development)
@@ -319,9 +326,9 @@ make build
 
 # Install in another project
 cd /path/to/your/project
-pip install /path/to/pyfulmen/dist/pyfulmen-0.2.2-py3-none-any.whl
+pip install /path/to/pyfulmen/dist/pyfulmen-0.3.0-py3-none-any.whl
 # Or with uv
-uv add /path/to/pyfulmen/dist/pyfulmen-0.2.2-py3-none-any.whl
+uv add /path/to/pyfulmen/dist/pyfulmen-0.3.0-py3-none-any.whl
 ```
 
 ### Editable Install (for library development)

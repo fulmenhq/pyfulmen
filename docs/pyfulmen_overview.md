@@ -3,10 +3,10 @@ title: "PyFulmen Overview"
 description: "Python foundation library for the Fulmen ecosystem"
 author: "PyFulmen Architect"
 date: "2025-10-11"
-last_updated: "2026-07-30"
+last_updated: "2026-12-26"
 status: "active"
 lifecycle_phase: "alpha"
-version: "0.2.2"
+version: "0.3.0"
 tags:
   ["python", "library", "fulmen", "enterprise", "telemetry", "observability"]
 ---
@@ -586,7 +586,7 @@ PyFulmen's dependency structure follows the Fulmen ecosystem model to prevent ci
 
 ## Roadmap & Gaps
 
-### Current Version (v0.2.2 — unreleased)
+### Current Version (v0.3.0)
 
 **Status**: Alpha - Core modules stable, Enterprise Telemetry system complete
 

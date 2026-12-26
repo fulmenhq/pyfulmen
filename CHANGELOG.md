@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> **Note**: Versions 0.2.0–0.2.2 below were version bumps committed to the
-> repository but never released — no git tags, no PyPI publication. They are
-> recorded for history; `v0.3.0` will ship this work together.
+## [0.3.0] - 2026-12-26
+
+> **Note**: Versions 0.1.15–0.2.2 below were committed to the repository
+> without git tags or PyPI publications (last published PyPI release was
+> `0.1.14`). `v0.3.0` ships that work (including the `0.1.15` embedded app
+> identity API) together with `sysprims` signal delegation, toolchain refresh,
+> and signed release tooling.
 
 ### Breaking Changes
 

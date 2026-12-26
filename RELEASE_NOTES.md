@@ -6,9 +6,17 @@ This document tracks release notes for recent PyFulmen releases.
 
 ---
 
-> **Note (2026-07-30)**: Versions 0.2.0–0.2.2 were committed locally but never
-> released — no git tags, no PyPI publication. Entries below describe completed
-> work, not shipped releases.
+## [0.3.0] - `sysprims` Signal Delegation, Toolchain Refresh & Signed Releases - 2026-12-26
+
+**Release Type**: Minor (Breaking changes in `pyfulmen.signals`)
+**Full Release Notes**: [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md)
+
+**Summary**: First PyPI release since `0.1.14` — rolls up unreleased `0.1.15`–`0.2.2` work (embedded app identity API, explicit `fulhash` verify/multi-hash/reader APIs, Crucible v0.4.15 sync, license audit) alongside `sysprims` signal delegation behind `pyfulmen[signals]`, Python 3.14 + Windows CI coverage, dependency/toolchain refresh (`goneat v0.6.12`), and PGP-signed release-tag tooling.
+
+---
+
+> **Note**: Versions 0.1.15–0.2.2 below were committed locally without git tags
+> or PyPI publication; all of their changes ship for the first time in `v0.3.0`.
 
 ## [0.2.0] - Crucible v0.3.2 Integration & CI/CD Modernization - 2026-01-05
 
