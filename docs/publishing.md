@@ -94,10 +94,21 @@ make release-check
 validates the sentinel version, and blocks if `make prepublish` has not been run
 for the current `VERSION`.
 
-## 7. Tag and push
+## 7. Signed tag and push
+
+On fast-forwarded `main`, export the Infosec signing identity environment variables:
+
+- `PYFULMEN_GPG_HOMEDIR` — dedicated Infosec signing keyring directory
+- `PYFULMEN_TAGGER_NAME` and `PYFULMEN_TAGGER_EMAIL` — fail-closed tagger identity (`PYFULMEN_TAGGER_EMAIL` **must** be verified on GitHub for the signing key so GitHub marks the tag Verified rather than `bad_email`)
+- `PYFULMEN_PGP_KEY_ID` — optional override (defaults to the Infosec signing subkey)
+- Optional: `PYFULMEN_MINISIGN_KEY` and `PYFULMEN_MINISIGN_PUB` for a minisign tag attestation sidecar
+
+Create and verify the signed tag, then push:
 
 ```bash
-git tag -a vX.Y.Z -m "Release vX.Y.Z"
+make release-tag
+make release-verify-tag
+PYFULMEN_REQUIRE_TAG=1 make release-guard-tag-version
 git push origin main
 git push origin vX.Y.Z
 ```
@@ -120,7 +131,10 @@ checks in staging environments.
 PYPI_TOKEN=… make release-publish-prod
 ```
 
-This uploads the artifacts to the production index via `uv run twine upload`.
+This enforces `PYFULMEN_REQUIRE_TAG=1 ./scripts/release-guard-tag-version.sh`
+and `./scripts/release-verify-tag.sh` before uploading the versioned wheel and
+sdist to the production index via `uv run twine upload`. Always build and
+publish from the tagged `main` commit.
 
 ## 10. Post-publish validation
 
@@ -128,24 +142,28 @@ Verify the published package from the registry:
 
 ```bash
 make verify-published-package                     # uses version in VERSION
-VERIFY_PUBLISH_VERSION=0.1.13 make verify-published-package
+VERIFY_PUBLISH_VERSION=0.3.0 make verify-published-package
 ```
 
 `verify_published_package.py` installs through `uv pip install --index-url …`
 so it does not depend on the system interpreter. Extend the `DEFAULT_IMPORTS`
 list in the script when new public modules are added.
 
-## 11. Release communication
+## 11. GitHub release and consumers
 
-1. Create a GitHub release referencing changelog entries and include
-   `dist/SHA256SUMS.txt`.
-2. Announce in `#pyfulmen-development`, `#fulmen-releases`, and any template
-   repositories that consume PyFulmen.
-3. Update downstream templates (Percheron, Forge) to reference the new PyPI
-   version.
+1. Create a GitHub release from the verified tag with release notes and checksums:
+   ```bash
+   gh release create vX.Y.Z --verify-tag \
+     --notes-file docs/releases/vX.Y.Z.md \
+     dist/pyfulmen-X.Y.Z-py3-none-any.whl \
+     dist/pyfulmen-X.Y.Z.tar.gz \
+     dist/SHA256SUMS.txt
+   ```
+2. Update downstream projects and templates to reference the new PyPI version.
 
 ---
 
-**Quick reference:** `make prepublish` → `make release-check` → tag/push →
-`make release-publish-test` → `make release-publish-prod` →
-`make verify-published-package`.
+**Quick reference:** `make prepublish` → `make release-check` → `make release-tag` →
+`make release-verify-tag` → `PYFULMEN_REQUIRE_TAG=1 make release-guard-tag-version` →
+push `main` + tag → `make release-publish-test` → `make release-publish-prod` →
+`gh release create --verify-tag` → `make verify-published-package`.

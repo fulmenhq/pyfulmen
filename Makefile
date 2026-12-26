@@ -58,9 +58,12 @@ help:
 	@echo "  make version-bump-*    - Bump version (major/minor/patch) and propagate"
 	@echo ""
 	@echo "Release:"
-	@echo "  make release-check     - Run release checklist validation"
-	@echo "  make release-prepare   - Prepare for release"
-	@echo "  make release-build     - Build release artifacts"
+	@echo "  make release-check            - Run release checklist validation"
+	@echo "  make release-prepare          - Prepare for release"
+	@echo "  make release-build            - Build release artifacts"
+	@echo "  make release-tag              - Create and verify PGP-signed release tag"
+	@echo "  make release-verify-tag       - Verify signed release tag + tagger identity"
+	@echo "  make release-guard-tag-version - Verify release tag matches VERSION"
 	@echo ""
 	@echo "SSOT:"
 	@echo "  make sync              - Sync SSOT artifacts (Crucible schemas and docs)"
@@ -267,8 +270,20 @@ release-prepare: sync-crucible release-check
 .PHONY: release-build
 release-build: build
 	@echo "Generating checksums..."
-	@cd dist && sha256sum * > SHA256SUMS.txt
+	@cd dist && sha256sum "pyfulmen-$(CURRENT_VERSION)-py3-none-any.whl" "pyfulmen-$(CURRENT_VERSION).tar.gz" > SHA256SUMS.txt
 	@echo "✓ Release artifacts ready in dist/"
+
+.PHONY: release-tag
+release-tag: ## Create and verify PGP-signed release tag (requires PYFULMEN_GPG_HOMEDIR + PYFULMEN_TAGGER_*)
+	@./scripts/release-tag.sh
+
+.PHONY: release-verify-tag
+release-verify-tag: ## Verify PGP-signed release tag and tagger identity
+	@./scripts/release-verify-tag.sh
+
+.PHONY: release-guard-tag-version
+release-guard-tag-version: ## Guard that release tag matches VERSION
+	@./scripts/release-guard-tag-version.sh
 
 .PHONY: verify-dist
 verify-dist:
@@ -295,21 +310,26 @@ release-verify: release-build verify-dist verify-local-install verify-local-inst
 prepublish:
 	@if [ -n "$$(git status --porcelain)" ]; then echo "❌ Working tree must be clean before prepublish"; exit 1; fi
 	@$(MAKE) release-verify
-	@uv run twine check dist/*.whl dist/*.tar.gz
+	@cd dist && sha256sum -c SHA256SUMS.txt
+	@uv run twine check "dist/pyfulmen-$(CURRENT_VERSION)-py3-none-any.whl" "dist/pyfulmen-$(CURRENT_VERSION).tar.gz"
 	@uv run python scripts/prepublish_sentinel.py write --sentinel $(PREPUBLISH_SENTINEL) --version $(CURRENT_VERSION)
 	@echo "✓ Prepublish checks completed"
 
 
 .PHONY: release-publish-test
 release-publish-test: prepublish
+	@PYFULMEN_REQUIRE_TAG=1 ./scripts/release-guard-tag-version.sh
+	@./scripts/release-verify-tag.sh
 	@test -n "$$PYPI_TEST_TOKEN" || (echo "❌ Set PYPI_TEST_TOKEN before publishing" && exit 1)
-	@uv run twine upload --repository-url https://test.pypi.org/legacy/ -u __token__ -p $$PYPI_TEST_TOKEN dist/*.whl dist/*.tar.gz
+	@uv run twine upload --repository-url https://test.pypi.org/legacy/ -u __token__ -p $$PYPI_TEST_TOKEN "dist/pyfulmen-$(CURRENT_VERSION)-py3-none-any.whl" "dist/pyfulmen-$(CURRENT_VERSION).tar.gz"
 	@echo "✓ Uploaded artifacts to TestPyPI"
 
 .PHONY: release-publish-prod
 release-publish-prod: prepublish
+	@PYFULMEN_REQUIRE_TAG=1 ./scripts/release-guard-tag-version.sh
+	@./scripts/release-verify-tag.sh
 	@test -n "$$PYPI_TOKEN" || (echo "❌ Set PYPI_TOKEN before publishing" && exit 1)
-	@uv run twine upload --repository-url https://upload.pypi.org/legacy/ -u __token__ -p $$PYPI_TOKEN dist/*.whl dist/*.tar.gz
+	@uv run twine upload --repository-url https://upload.pypi.org/legacy/ -u __token__ -p $$PYPI_TOKEN "dist/pyfulmen-$(CURRENT_VERSION)-py3-none-any.whl" "dist/pyfulmen-$(CURRENT_VERSION).tar.gz"
 	@echo "✓ Uploaded artifacts to PyPI"
 
 .PHONY: prepush
